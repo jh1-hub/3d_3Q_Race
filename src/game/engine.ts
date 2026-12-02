@@ -641,6 +641,10 @@ export class RaceEngine {
     this.audio.setSfxEnabled(enabled);
   }
 
+  public setSfxVolume(volumePercent: number): void {
+    this.audio.setSfxVolume(volumePercent);
+  }
+
   public setTouchInput(partial: Partial<TouchInputState>): void {
     Object.assign(this.touchInput, partial);
   }

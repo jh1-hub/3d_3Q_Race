@@ -26,6 +26,8 @@ export const RACE_BGM_TRACKS: RaceBgmTrackMeta[] = [
 export interface GameSettings {
   bgmEnabled: boolean;
   sfxEnabled: boolean;
+  bgmVolume: number;
+  sfxVolume: number;
   masterMuted: boolean;
   raceBgm: RaceBgmSelection;
   showBestGhost: boolean;
@@ -38,6 +40,8 @@ const SETTINGS_STORAGE_KEY = 'hyperion_gp_settings_v1';
 const DEFAULT_SETTINGS: GameSettings = {
   bgmEnabled: true,
   sfxEnabled: true,
+  bgmVolume: 100,
+  sfxVolume: 100,
   masterMuted: false,
   raceBgm: 'random',
   showBestGhost: true,
@@ -46,6 +50,11 @@ const DEFAULT_SETTINGS: GameSettings = {
 };
 
 const VALID_TRACK_IDS = new Set<string>(RACE_BGM_TRACKS.map((t) => t.id));
+
+function clampVolumePercent(val: unknown): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return 100;
+  return Math.max(0, Math.min(100, Math.round(val)));
+}
 
 export function loadGameSettings(): GameSettings {
   try {
@@ -59,6 +68,8 @@ export function loadGameSettings(): GameSettings {
     return {
       bgmEnabled: typeof parsed.bgmEnabled === 'boolean' ? parsed.bgmEnabled : true,
       sfxEnabled: typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : true,
+      bgmVolume: clampVolumePercent(parsed.bgmVolume),
+      sfxVolume: clampVolumePercent(parsed.sfxVolume),
       masterMuted: typeof parsed.masterMuted === 'boolean' ? parsed.masterMuted : false,
       raceBgm:
         rawRaceBgm === 'random' || (typeof rawRaceBgm === 'string' && VALID_TRACK_IDS.has(rawRaceBgm))

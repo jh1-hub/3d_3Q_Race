@@ -21,6 +21,7 @@ export class BgmManager {
   private masterGain: GainNode | null = null;
 
   private bgmEnabled = true;
+  private bgmVolume = 1;
   private masterMuted = false;
   private currentMode: 'menu' | 'race' | 'idle' = 'idle';
 
@@ -58,7 +59,7 @@ export class BgmManager {
     try {
       const ctx = new AudioCtx();
       const gain = ctx.createGain();
-      gain.gain.value = this.isAudible() ? 0.34 : 0;
+      gain.gain.value = this.getTargetGain();
       gain.connect(ctx.destination);
       this.ctx = ctx;
       this.masterGain = gain;
@@ -73,13 +74,17 @@ export class BgmManager {
   }
 
   private isAudible(): boolean {
-    return this.bgmEnabled && !this.masterMuted;
+    return this.bgmEnabled && !this.masterMuted && this.bgmVolume > 0;
+  }
+
+  private getTargetGain(): number {
+    if (!this.isAudible()) return 0;
+    return 0.34 * Math.pow(this.bgmVolume, 1.5);
   }
 
   private updateGain(): void {
     if (!this.ctx || !this.masterGain) return;
-    const target = this.isAudible() ? 0.34 : 0;
-    this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
+    this.masterGain.gain.setTargetAtTime(this.getTargetGain(), this.ctx.currentTime, 0.04);
   }
 
   private attachAutoplayUnlock(): void {
@@ -455,6 +460,12 @@ export class BgmManager {
 
   public setMasterMuted(muted: boolean): void {
     this.masterMuted = muted;
+    this.updateGain();
+  }
+
+  public setBgmVolume(volumePercent: number): void {
+    const clamped = Math.max(0, Math.min(100, volumePercent)) / 100;
+    this.bgmVolume = clamped;
     this.updateGain();
   }
 

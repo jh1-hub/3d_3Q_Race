@@ -7,10 +7,16 @@ export class RaceAudioEngine {
   private engineGain: GainNode | null = null;
   private muted = false;
   private sfxEnabled = true;
+  private sfxVolume = 1;
   private initialized = false;
 
   private isAudioMuted(): boolean {
-    return this.muted || !this.sfxEnabled;
+    return this.muted || !this.sfxEnabled || this.sfxVolume <= 0;
+  }
+
+  private getTargetGain(): number {
+    if (this.isAudioMuted()) return 0;
+    return 0.32 * Math.pow(this.sfxVolume, 1.5);
   }
 
   public init(): void {
@@ -29,7 +35,7 @@ export class RaceAudioEngine {
       this.ctx = ctx;
 
       const master = ctx.createGain();
-      master.gain.value = this.isAudioMuted() ? 0 : 0.32;
+      master.gain.value = this.getTargetGain();
       master.connect(ctx.destination);
       this.masterGain = master;
 
@@ -70,14 +76,21 @@ export class RaceAudioEngine {
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.isAudioMuted() ? 0 : 0.32, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(this.getTargetGain(), this.ctx.currentTime, 0.04);
     }
   }
 
   public setSfxEnabled(enabled: boolean): void {
     this.sfxEnabled = enabled;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.isAudioMuted() ? 0 : 0.32, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(this.getTargetGain(), this.ctx.currentTime, 0.04);
+    }
+  }
+
+  public setSfxVolume(volumePercent: number): void {
+    this.sfxVolume = Math.max(0, Math.min(100, volumePercent)) / 100;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.getTargetGain(), this.ctx.currentTime, 0.04);
     }
   }
 

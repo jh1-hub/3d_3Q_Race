@@ -43,6 +43,8 @@ interface SettingsModalProps {
   onClose: () => void;
   onToggleBgm: () => void;
   onToggleSfx: () => void;
+  onChangeBgmVolume: (volume: number) => void;
+  onChangeSfxVolume: (volume: number) => void;
   onSelectPlayerModelDetail: (detail: PlayerModelDetail) => void;
 }
 
@@ -57,6 +59,8 @@ export function SettingsModal({
   onClose,
   onToggleBgm,
   onToggleSfx,
+  onChangeBgmVolume,
+  onChangeSfxVolume,
   onSelectPlayerModelDetail,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('audio');
@@ -191,63 +195,119 @@ export function SettingsModal({
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {tab === 'audio' ? (
             <div className="space-y-5">
-              {/* BGM & SFX Master Toggles */}
+              {/* BGM & SE Controls with Volume Sliders */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={onToggleBgm}
-                  className={`flex min-h-[58px] items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${
-                    settings.bgmEnabled
+                <div
+                  className={`flex flex-col gap-3 rounded-xl border p-3.5 transition-colors ${
+                    settings.bgmEnabled && settings.bgmVolume > 0
                       ? 'border-cyan-400/50 bg-cyan-500/10'
                       : 'border-white/10 bg-slate-900/60'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Music
-                      className={`h-5 w-5 shrink-0 ${
-                        settings.bgmEnabled ? 'text-cyan-400' : 'text-slate-500'
-                      }`}
-                    />
-                    <span className="text-sm font-bold text-white">BGM</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Music
+                        className={`h-5 w-5 shrink-0 ${
+                          settings.bgmEnabled && settings.bgmVolume > 0
+                            ? 'text-cyan-400'
+                            : 'text-slate-500'
+                        }`}
+                      />
+                      <span className="text-sm font-bold text-white">BGM</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono-num text-xs font-bold text-cyan-300 w-10 text-right">
+                        {settings.bgmVolume}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onToggleBgm}
+                        className={`min-h-[32px] rounded-md px-2.5 py-1 text-xs font-bold font-mono-num transition-colors cursor-pointer ${
+                          settings.bgmEnabled
+                            ? 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                            : 'bg-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {settings.bgmEnabled ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
                   </div>
-                  <span
-                    className={`rounded-md px-2.5 py-1 text-xs font-bold font-mono-num shrink-0 ${
-                      settings.bgmEnabled
-                        ? 'bg-cyan-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {settings.bgmEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
 
-                <button
-                  type="button"
-                  onClick={onToggleSfx}
-                  className={`flex min-h-[58px] items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${
-                    settings.sfxEnabled
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono-num text-[10px] font-semibold text-slate-400">0</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={settings.bgmVolume}
+                      onChange={(e) => onChangeBgmVolume(Number(e.target.value))}
+                      aria-label="BGM音量"
+                      className={`h-2 w-full appearance-none rounded-full cursor-pointer accent-cyan-400 ${
+                        settings.bgmEnabled ? '' : 'opacity-50'
+                      }`}
+                      style={{
+                        background: `linear-gradient(to right, #22d3ee ${settings.bgmVolume}%, rgba(30, 41, 59, 0.95) ${settings.bgmVolume}%)`,
+                      }}
+                    />
+                    <span className="font-mono-num text-[10px] font-semibold text-slate-400">100</span>
+                  </div>
+                </div>
+
+                <div
+                  className={`flex flex-col gap-3 rounded-xl border p-3.5 transition-colors ${
+                    settings.sfxEnabled && settings.sfxVolume > 0
                       ? 'border-amber-400/50 bg-amber-500/10'
                       : 'border-white/10 bg-slate-900/60'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {settings.sfxEnabled ? (
-                      <Volume2 className="h-5 w-5 shrink-0 text-amber-400" />
-                    ) : (
-                      <VolumeX className="h-5 w-5 shrink-0 text-slate-500" />
-                    )}
-                    <span className="text-sm font-bold text-white">効果音 (SFX)</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {settings.sfxEnabled && settings.sfxVolume > 0 ? (
+                        <Volume2 className="h-5 w-5 shrink-0 text-amber-400" />
+                      ) : (
+                        <VolumeX className="h-5 w-5 shrink-0 text-slate-500" />
+                      )}
+                      <span className="text-sm font-bold text-white">効果音 (SE)</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono-num text-xs font-bold text-amber-300 w-10 text-right">
+                        {settings.sfxVolume}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onToggleSfx}
+                        className={`min-h-[32px] rounded-md px-2.5 py-1 text-xs font-bold font-mono-num transition-colors cursor-pointer ${
+                          settings.sfxEnabled
+                            ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                            : 'bg-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {settings.sfxEnabled ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
                   </div>
-                  <span
-                    className={`rounded-md px-2.5 py-1 text-xs font-bold font-mono-num shrink-0 ${
-                      settings.sfxEnabled
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {settings.sfxEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono-num text-[10px] font-semibold text-slate-400">0</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={settings.sfxVolume}
+                      onChange={(e) => onChangeSfxVolume(Number(e.target.value))}
+                      aria-label="SE音量"
+                      className={`h-2 w-full appearance-none rounded-full cursor-pointer accent-amber-400 ${
+                        settings.sfxEnabled ? '' : 'opacity-50'
+                      }`}
+                      style={{
+                        background: `linear-gradient(to right, #fbbf24 ${settings.sfxVolume}%, rgba(30, 41, 59, 0.95) ${settings.sfxVolume}%)`,
+                      }}
+                    />
+                    <span className="font-mono-num text-[10px] font-semibold text-slate-400">100</span>
+                  </div>
+                </div>
               </div>
 
               {/* Player Machine Detail Tier Selector */}

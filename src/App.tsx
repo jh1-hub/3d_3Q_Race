@@ -132,6 +132,7 @@ export default function App() {
     const bgm = new BgmManager();
     bgmRef.current = bgm;
     bgm.setMasterMuted(initialSettings.masterMuted);
+    bgm.setBgmVolume(initialSettings.bgmVolume);
     bgm.setBgmEnabled(initialSettings.bgmEnabled, initialSettings.raceBgm);
     bgm.enterMenu(initialSettings.raceBgm);
 
@@ -146,6 +147,7 @@ export default function App() {
     );
     engine.setMuted(initialSettings.masterMuted);
     engine.setSfxEnabled(initialSettings.sfxEnabled);
+    engine.setSfxVolume(initialSettings.sfxVolume);
     engine.setGhostVisibility(initialSettings.showBestGhost, initialSettings.showLastGhost);
     engine.setPlayerModelDetail(initialSettings.playerModelDetail);
     engineRef.current = engine;
@@ -390,6 +392,34 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeBgmVolume = useCallback((volume: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(volume)));
+    setSettings((prev) => {
+      const shouldEnable = !prev.bgmEnabled && clamped > 0 ? true : prev.bgmEnabled;
+      const next: GameSettings = { ...prev, bgmVolume: clamped, bgmEnabled: shouldEnable };
+      saveGameSettings(next);
+      bgmRef.current?.setBgmVolume(clamped);
+      if (shouldEnable !== prev.bgmEnabled) {
+        bgmRef.current?.setBgmEnabled(shouldEnable, next.raceBgm);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleChangeSfxVolume = useCallback((volume: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(volume)));
+    setSettings((prev) => {
+      const shouldEnable = !prev.sfxEnabled && clamped > 0 ? true : prev.sfxEnabled;
+      const next: GameSettings = { ...prev, sfxVolume: clamped, sfxEnabled: shouldEnable };
+      saveGameSettings(next);
+      engineRef.current?.setSfxVolume(clamped);
+      if (shouldEnable !== prev.sfxEnabled) {
+        engineRef.current?.setSfxEnabled(shouldEnable);
+      }
+      return next;
+    });
+  }, []);
+
   const handleSelectPlayerModelDetail = useCallback((detail: PlayerModelDetail) => {
     setSettings((prev) => {
       if (prev.playerModelDetail === detail) return prev;
@@ -505,6 +535,8 @@ export default function App() {
         onClose={handleCloseSettings}
         onToggleBgm={handleToggleBgm}
         onToggleSfx={handleToggleSfx}
+        onChangeBgmVolume={handleChangeBgmVolume}
+        onChangeSfxVolume={handleChangeSfxVolume}
         onSelectPlayerModelDetail={handleSelectPlayerModelDetail}
       />
 
