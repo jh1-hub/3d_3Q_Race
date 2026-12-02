@@ -10,6 +10,8 @@ import {
   Layers,
   Loader2,
   MapPin,
+  Maximize2,
+  Minimize2,
   Play,
   RotateCcw,
   Settings,
@@ -46,6 +48,7 @@ interface MenuOverlayProps {
   collection: CardCollectionMap;
   bgmPreparing: boolean;
   soundMuted: boolean;
+  isFullscreen: boolean;
   onSelectMode: (mode: GameMode) => void;
   onToggleBestGhost: () => void;
   onToggleLastGhost: () => void;
@@ -58,6 +61,7 @@ interface MenuOverlayProps {
   onOpenCollectionTerm: (termId: number) => void;
   onOpenSettings: () => void;
   onToggleSound: () => void;
+  onToggleFullscreen: () => void;
 }
 
 export function MenuOverlay({
@@ -71,6 +75,7 @@ export function MenuOverlay({
   collection,
   bgmPreparing,
   soundMuted,
+  isFullscreen,
   onSelectMode,
   onToggleBestGhost,
   onToggleLastGhost,
@@ -83,6 +88,7 @@ export function MenuOverlay({
   onOpenCollectionTerm,
   onOpenSettings,
   onToggleSound,
+  onToggleFullscreen,
 }: MenuOverlayProps) {
   const collectionProgress = getCollectionProgress(collection);
   const totalTermCount = collectionProgress.totalTerms;
@@ -744,11 +750,11 @@ export function MenuOverlay({
             </button>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="pointer-events-auto ml-auto md:ml-0 flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenCollection}
-              className="flex min-h-[40px] sm:min-h-[44px] items-center gap-1.5 sm:gap-2 rounded-xl border border-amber-400/35 bg-[#070b14]/92 px-2 py-1 sm:px-3.5 sm:py-2 text-left transition-colors hover:border-amber-300 hover:bg-amber-500/10 cursor-pointer whitespace-nowrap shrink-0"
+              className="flex min-h-[38px] sm:min-h-[44px] items-center gap-1.5 sm:gap-2 rounded-xl border border-amber-400/35 bg-[#070b14]/92 px-2 py-1 sm:px-3.5 sm:py-2 text-left transition-colors hover:border-amber-300 hover:bg-amber-500/10 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Cpu className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5 text-amber-400 shrink-0" />
               <div>
@@ -787,7 +793,7 @@ export function MenuOverlay({
               onClick={onToggleSound}
               aria-label={soundMuted ? 'サウンドをオンにする' : 'サウンドをオフにする'}
               title={soundMuted ? 'サウンド OFF（タップでON）' : 'サウンド ON（タップでOFF）'}
-              className={`flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
+              className={`flex h-9 w-9 sm:h-11 sm:w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
                 soundMuted
                   ? 'border-white/12 bg-[#070b14]/92 text-slate-500 hover:text-slate-300'
                   : 'border-cyan-400/45 bg-[#070b14]/92 text-cyan-400 hover:border-cyan-300'
@@ -805,9 +811,27 @@ export function MenuOverlay({
               onClick={onOpenSettings}
               aria-label="設定"
               title="設定・ランキング"
-              className="flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-[#070b14]/92 text-slate-200 transition-colors hover:border-cyan-400/60 hover:text-white cursor-pointer shrink-0"
+              className="flex h-9 w-9 sm:h-11 sm:w-11 items-center justify-center rounded-xl border border-white/15 bg-[#070b14]/92 text-slate-200 transition-colors hover:border-cyan-400/60 hover:text-white cursor-pointer shrink-0"
             >
               <Settings className="h-4 w-4 sm:h-4.5 sm:w-4.5 text-cyan-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              aria-label={isFullscreen ? '全画面表示を終了' : '全画面表示にする'}
+              title={isFullscreen ? '全画面解除' : '全画面表示（アドレスバー非表示）'}
+              className={`flex h-9 w-9 sm:h-11 sm:w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                isFullscreen
+                  ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-300 hover:border-cyan-300'
+                  : 'border-white/15 bg-[#070b14]/92 text-slate-200 hover:border-cyan-400/60 hover:text-white'
+              }`}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+              ) : (
+                <Maximize2 className="h-4 w-4 sm:h-4.5 sm:w-4.5 text-cyan-400" />
+              )}
             </button>
           </div>
         </div>

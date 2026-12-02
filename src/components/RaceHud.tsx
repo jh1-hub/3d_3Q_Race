@@ -7,6 +7,8 @@ import {
   ChevronUp,
   Crosshair,
   Flame,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Radio,
@@ -39,6 +41,7 @@ interface RaceHudProps {
   touchDrag: TouchDragIndicator;
   showBestGhost: boolean;
   showLastGhost: boolean;
+  isFullscreen: boolean;
   onToggleDock: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
@@ -46,6 +49,7 @@ interface RaceHudProps {
   onReturnMenu: () => void;
   onUseSubItem: () => void;
   onSelectQuizLane: (laneIndex: number) => void;
+  onToggleFullscreen: () => void;
 }
 
 function SubItemIcon({ type, className = 'h-6 w-6' }: { type: SubItemType; className?: string }) {
@@ -79,6 +83,7 @@ export function RaceHud({
   touchDrag,
   showBestGhost,
   showLastGhost,
+  isFullscreen,
   onToggleDock,
   onToggleMute,
   onTogglePause,
@@ -86,6 +91,7 @@ export function RaceHud({
   onReturnMenu,
   onUseSubItem,
   onSelectQuizLane,
+  onToggleFullscreen,
 }: RaceHudProps) {
   const pathD = useMemo(() => {
     if (minimapPoints.length === 0) return '';
@@ -292,43 +298,64 @@ export function RaceHud({
           )}
         </div>
 
-        {/* Top-Right SVG Circuit Minimap */}
-        <div
-          onPointerDown={stopProp}
-          className="hidden sm:flex flex-col items-center rounded-xl border border-white/10 bg-[#070b14]/88 p-2.5 shadow-lg shrink-0"
-        >
-          <svg viewBox="0 0 100 100" className="h-24 w-24">
-            {pathD && (
-              <>
-                <path
-                  d={pathD}
-                  fill="none"
-                  stroke="#1e293b"
-                  strokeWidth="5.5"
-                  strokeLinejoin="round"
+        {/* Top-Right Minimap & Fullscreen Toggle */}
+        <div className="flex items-start gap-2 shrink-0">
+          <div
+            onPointerDown={stopProp}
+            className="hidden sm:flex flex-col items-center rounded-xl border border-white/10 bg-[#070b14]/88 p-2.5 shadow-lg shrink-0"
+          >
+            <svg viewBox="0 0 100 100" className="h-24 w-24">
+              {pathD && (
+                <>
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke="#1e293b"
+                    strokeWidth="5.5"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke="#0ea5e9"
+                    strokeOpacity="0.65"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                </>
+              )}
+              {telemetry.markers.map((m) => (
+                <circle
+                  key={m.id}
+                  cx={m.x * 100}
+                  cy={m.y * 100}
+                  r={m.isPlayer ? 4.2 : 3.0}
+                  fill={m.isPlayer ? '#22d3ee' : m.color}
+                  stroke="#05070e"
+                  strokeWidth="1.2"
                 />
-                <path
-                  d={pathD}
-                  fill="none"
-                  stroke="#0ea5e9"
-                  strokeOpacity="0.65"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                />
-              </>
+              ))}
+            </svg>
+          </div>
+
+          <button
+            type="button"
+            onPointerDown={stopProp}
+            onClick={onToggleFullscreen}
+            aria-label={isFullscreen ? '全画面表示を終了' : '全画面表示にする'}
+            title={isFullscreen ? '全画面解除' : '全画面表示（アドレスバー非表示）'}
+            className={`pointer-events-auto flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border shadow-lg transition-colors cursor-pointer shrink-0 ${
+              isFullscreen
+                ? 'border-cyan-400/60 bg-cyan-500/18 text-cyan-300 hover:border-cyan-300'
+                : 'border-white/15 bg-[#070b14]/88 text-slate-200 hover:border-cyan-400/60 hover:text-white'
+            }`}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-4 w-4" />
+            ) : (
+              <Maximize2 className="h-4 w-4 text-cyan-400" />
             )}
-            {telemetry.markers.map((m) => (
-              <circle
-                key={m.id}
-                cx={m.x * 100}
-                cy={m.y * 100}
-                r={m.isPlayer ? 4.2 : 3.0}
-                fill={m.isPlayer ? '#22d3ee' : m.color}
-                stroke="#05070e"
-                strokeWidth="1.2"
-              />
-            ))}
-          </svg>
+          </button>
         </div>
       </div>
 

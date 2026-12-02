@@ -8,6 +8,7 @@ import { RaceEngine } from './game/engine';
 import { GameMode, isMachineUnlocked, MachineId, PlayerModelDetail, RaceTelemetry, resolveSubCourse, SpeedClass } from './game/types';
 import { CardCollectionMap, TermStats } from './types';
 import { getCollectionProgress, loadCardCollection, loadTermStats } from './utils/cardCollection';
+import { useFullscreen } from './utils/fullscreen';
 import { useOnlineStatus } from './utils/pwa';
 import {
   GameSettings,
@@ -116,6 +117,7 @@ export default function App() {
   const [collectionInitialTermId, setCollectionInitialTermId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const isOnline = useOnlineStatus();
+  const { isFullscreen, fullscreenNotice, toggleFullscreen } = useFullscreen();
 
   const refreshCollection = useCallback(() => {
     setCollection(loadCardCollection());
@@ -417,7 +419,7 @@ export default function App() {
       onPointerMove={handleSurfacePointerMove}
       onPointerUp={handleSurfacePointerEnd}
       onPointerCancel={handleSurfacePointerEnd}
-      className="relative h-screen w-screen overflow-hidden bg-[#05070e] touch-none"
+      className="relative h-screen h-dvh w-screen overflow-hidden bg-[#05070e] touch-none"
     >
       {/* Dedicated isolated WebGL canvas container */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
@@ -445,6 +447,7 @@ export default function App() {
         collection={collection}
         bgmPreparing={bgmPreparing}
         soundMuted={muted}
+        isFullscreen={isFullscreen}
         onSelectMode={handleSelectMode}
         onToggleBestGhost={handleToggleBestGhost}
         onToggleLastGhost={handleToggleLastGhost}
@@ -465,7 +468,14 @@ export default function App() {
         }}
         onOpenSettings={() => setSettingsOpen(true)}
         onToggleSound={handleToggleMute}
+        onToggleFullscreen={toggleFullscreen}
       />
+
+      {fullscreenNotice && (
+        <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-xl border border-cyan-400/40 bg-[#070b14]/95 px-4 py-2 text-center text-xs font-medium text-cyan-100 shadow-xl">
+          {fullscreenNotice}
+        </div>
+      )}
 
       {!isOnline && telemetry.phase === 'menu' && (
         <div className="pointer-events-none fixed bottom-3 left-3 z-30 rounded-lg border border-amber-400/35 bg-[#120d04]/90 px-3 py-1.5 text-[11px] font-medium text-amber-200 shadow-lg">
@@ -508,6 +518,7 @@ export default function App() {
           touchDrag={touchDrag}
           showBestGhost={settings.showBestGhost}
           showLastGhost={settings.showLastGhost}
+          isFullscreen={isFullscreen}
           onToggleDock={() => setDockCollapsed((v) => !v)}
           onToggleMute={handleToggleMute}
           onTogglePause={handleTogglePause}
@@ -515,6 +526,7 @@ export default function App() {
           onReturnMenu={handleReturnMenu}
           onUseSubItem={handleUseSubItem}
           onSelectQuizLane={(idx) => engineRef.current?.selectQuizLane(idx)}
+          onToggleFullscreen={toggleFullscreen}
         />
       )}
     </main>
