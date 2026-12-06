@@ -51,28 +51,35 @@ interface SweptWingParams {
   camberPeak?: number;
 }
 
+function buildNacaAirfoilRing(
+  x: number,
+  y: number,
+  zFront: number,
+  zBack: number,
+  thick: number
+): [number, number, number][] {
+  const chord = zFront - zBack;
+  return [
+    [x, y + thick * 0.02, zFront], // 0: rounded leading edge
+    [x, y + thick * 0.42, zFront - chord * 0.14], // 1: upper front camber
+    [x, y + thick * 0.58, zFront - chord * 0.34], // 2: upper camber crest
+    [x, y + thick * 0.44, zFront - chord * 0.58], // 3: upper mid slope
+    [x, y + thick * 0.24, zFront - chord * 0.8], // 4: upper aft taper
+    [x, y + thick * 0.03, zBack], // 5: trailing edge
+    [x, y - thick * 0.12, zFront - chord * 0.8], // 6: lower aft
+    [x, y - thick * 0.26, zFront - chord * 0.58], // 7: lower mid
+    [x, y - thick * 0.34, zFront - chord * 0.34], // 8: lower belly
+    [x, y - thick * 0.24, zFront - chord * 0.14], // 9: lower front
+  ];
+}
+
 /**
- * Builds a clean non-indexed 3D swept tapered airfoil wing geometry for either side.
+ * Builds a clean non-indexed 3D swept tapered 10-point NACA airfoil wing geometry for either side.
  * Left side (-1) mirrors X and flips triangle winding so all normals point strictly outward.
  */
 function createSweptWingGeometry(p: SweptWingParams): THREE.BufferGeometry {
-  const peak = p.camberPeak ?? 0.34;
-  const makeSection = (x: number, zF: number, zB: number, y: number, thick: number): [number, number, number][] => {
-    const chord = zF - zB;
-    const zPeak = zF - chord * peak;
-    const zMidB = zF - chord * 0.72;
-    return [
-      [x, y - thick * 0.08, zF], // 0: sharp leading edge
-      [x, y + thick * 0.56, zPeak], // 1: upper camber crest
-      [x, y + thick * 0.28, zMidB], // 2: upper aft slope
-      [x, y + thick * 0.04, zB], // 3: trailing edge
-      [x, y - thick * 0.22, zMidB], // 4: lower aft
-      [x, y - thick * 0.34, zPeak], // 5: lower belly
-    ];
-  };
-
-  const rootPts = makeSection(p.side * p.rootX, p.rootZFront, p.rootZBack, p.rootY, p.rootThick);
-  const tipPts = makeSection(p.side * p.tipX, p.tipZFront, p.tipZBack, p.tipY, p.tipThick);
+  const rootPts = buildNacaAirfoilRing(p.side * p.rootX, p.rootY, p.rootZFront, p.rootZBack, p.rootThick);
+  const tipPts = buildNacaAirfoilRing(p.side * p.tipX, p.tipY, p.tipZFront, p.tipZBack, p.tipThick);
 
   const positions: number[] = [];
   const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
@@ -84,8 +91,7 @@ function createSweptWingGeometry(p: SweptWingParams): THREE.BufferGeometry {
     }
   };
 
-  const n = 6;
-  // Side airfoil panels (ordered so outward normal for side=+1 via (b-a)x(c-a))
+  const n = rootPts.length;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const r0 = rootPts[i];
@@ -96,21 +102,20 @@ function createSweptWingGeometry(p: SweptWingParams): THREE.BufferGeometry {
     pushTri(r0, t1, r1);
   }
 
-  // Tip cap (+X on side=+1)
+  // Tip cap (+X outward on side=+1)
   for (let i = 1; i < n - 1; i++) {
-    pushTri(tipPts[0], tipPts[i], tipPts[i + 1]);
+    pushTri(tipPts[0], tipPts[i + 1], tipPts[i]);
   }
 
-  // Root cap (-X on side=+1)
+  // Root cap (-X outward on side=+1)
   for (let i = 1; i < n - 1; i++) {
-    pushTri(rootPts[0], rootPts[i + 1], rootPts[i]);
+    pushTri(rootPts[0], rootPts[i], rootPts[i + 1]);
   }
 
-  const geo = new THREE.BufferGeometry();
+  let geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.computeVertexNormals();
-  // Placeholder UVs (overwritten uniformly by box-projection before merging)
-  const vCount = positions.length / 3;
+  geo = toCreasedNormals(geo, 0.76);
+  const vCount = geo.attributes.position.count;
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(vCount * 2), 2));
   return geo;
 }
@@ -174,6 +179,33 @@ function makeCenteredExtrude(
   return geo;
 }
 
+function makeSplineExtrude(
+  points: [number, number][],
+  depth: number,
+  bevelThickness = 0.014,
+  bevelSize = 0.012,
+  bevelSegments = 2,
+  curveSegments = 10
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(points[0][0], points[0][1]);
+  shape.splineThru(points.slice(1).map(([x, y]) => new THREE.Vector2(x, y)));
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    curveSegments,
+    bevelEnabled: bevelThickness > 0 && bevelSize > 0,
+    bevelThickness,
+    bevelSize,
+    bevelSegments,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  geo.rotateY(-Math.PI / 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 interface CrankedWingSection {
   x: number;
   y: number;
@@ -184,33 +216,17 @@ interface CrankedWingSection {
 }
 
 /**
- * Lofts a multi-span cranked/dihedral/anhedral airfoil wing across 2+ span stations.
+ * Lofts a smooth 10-point NACA multi-span cranked/dihedral/anhedral airfoil wing across 2+ span stations.
  * Mirrors X and flips triangle winding cleanly for side = -1.
  */
 function createCrankedWingGeometry(
   side: -1 | 1,
   sections: CrankedWingSection[],
-  creaseAngle = 0.62
+  creaseAngle = 0.76
 ): THREE.BufferGeometry {
-  const makeSection = (sec: CrankedWingSection): [number, number, number][] => {
-    const peak = sec.camberPeak ?? 0.34;
-    const x = side * sec.x;
-    const chord = sec.zFront - sec.zBack;
-    const zPeak = sec.zFront - chord * peak;
-    const zMidB = sec.zFront - chord * 0.72;
-    const y = sec.y;
-    const t = sec.thick;
-    return [
-      [x, y - t * 0.08, sec.zFront],
-      [x, y + t * 0.56, zPeak],
-      [x, y + t * 0.28, zMidB],
-      [x, y + t * 0.04, sec.zBack],
-      [x, y - t * 0.22, zMidB],
-      [x, y - t * 0.34, zPeak],
-    ];
-  };
-
-  const rings = sections.map(makeSection);
+  const rings = sections.map((sec) =>
+    buildNacaAirfoilRing(side * sec.x, sec.y, sec.zFront, sec.zBack, sec.thick)
+  );
   const positions: number[] = [];
   const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
     if (side === 1) {
@@ -220,7 +236,7 @@ function createCrankedWingGeometry(
     }
   };
 
-  const n = 6;
+  const n = rings[0].length;
   for (let s = 0; s < rings.length - 1; s++) {
     const r = rings[s];
     const t = rings[s + 1];
@@ -234,8 +250,50 @@ function createCrankedWingGeometry(
   const rootRing = rings[0];
   const tipRing = rings[rings.length - 1];
   for (let i = 1; i < n - 1; i++) {
-    pushTri(tipRing[0], tipRing[i], tipRing[i + 1]);
-    pushTri(rootRing[0], rootRing[i + 1], rootRing[i]);
+    pushTri(tipRing[0], tipRing[i + 1], tipRing[i]);
+    pushTri(rootRing[0], rootRing[i], rootRing[i + 1]);
+  }
+
+  let geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo = toCreasedNormals(geo, creaseAngle);
+  const vCount = geo.attributes.position.count;
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(vCount * 2), 2));
+  return geo;
+}
+
+/**
+ * Lofts a single seamless full-span wing across ordered left-to-right X stations (x0 < x1 < ... < xk)
+ * with zero center-seam cap Z-fighting.
+ */
+function createFullSpanWingGeometry(
+  sections: CrankedWingSection[],
+  creaseAngle = 0.76
+): THREE.BufferGeometry {
+  const rings = sections.map((sec) =>
+    buildNacaAirfoilRing(sec.x, sec.y, sec.zFront, sec.zBack, sec.thick)
+  );
+  const positions: number[] = [];
+  const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  };
+
+  const n = rings[0].length;
+  for (let s = 0; s < rings.length - 1; s++) {
+    const r = rings[s];
+    const t = rings[s + 1];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      pushTri(r[i], t[i], t[j]);
+      pushTri(r[i], t[j], r[j]);
+    }
+  }
+
+  const leftTip = rings[0];
+  const rightTip = rings[rings.length - 1];
+  for (let i = 1; i < n - 1; i++) {
+    pushTri(rightTip[0], rightTip[i + 1], rightTip[i]);
+    pushTri(leftTip[0], leftTip[i], leftTip[i + 1]);
   }
 
   let geo = new THREE.BufferGeometry();
@@ -508,19 +566,20 @@ export function createHypercarMesh(
         })
       : new THREE.MeshPhysicalMaterial({
           color: bodyColor,
-          metalness: chassisStyle === 'tempest' || chassisStyle === 'crimson' ? 0.7 : 0.86,
+          metalness: chassisStyle === 'tempest' || chassisStyle === 'crimson' ? 0.68 : 0.82,
           roughness: hasHullMaps
             ? chassisStyle === 'tempest' || chassisStyle === 'crimson'
-              ? 0.86
-              : 0.7
+              ? 0.88
+              : 0.74
             : chassisStyle === 'tempest' || chassisStyle === 'crimson'
-              ? 0.34
-              : 0.18,
+              ? 0.36
+              : 0.22,
           roughnessMap: machineTextures?.hullPanelRoughness ?? null,
           bumpMap: machineTextures?.hullPanelBump ?? null,
-          bumpScale: 0.018,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.07,
+          bumpScale: 0.008,
+          clearcoat: 0.72,
+          clearcoatRoughness: 0.18,
+          envMapIntensity: 0.84,
         })
   );
 
@@ -538,13 +597,14 @@ export function createHypercarMesh(
         })
       : new THREE.MeshPhysicalMaterial({
           color: secondaryColor,
-          metalness: 0.78,
-          roughness: hasHullMaps ? 0.76 : 0.26,
+          metalness: 0.74,
+          roughness: hasHullMaps ? 0.8 : 0.28,
           roughnessMap: machineTextures?.hullPanelRoughness ?? null,
           bumpMap: machineTextures?.hullPanelBump ?? null,
-          bumpScale: 0.014,
-          clearcoat: 0.88,
-          clearcoatRoughness: 0.11,
+          bumpScale: 0.007,
+          clearcoat: 0.64,
+          clearcoatRoughness: 0.2,
+          envMapIntensity: 0.84,
         })
   );
 
@@ -564,9 +624,10 @@ export function createHypercarMesh(
           color: machineTextures ? 0xdbeafe : 0x0f172a,
           map: machineTextures?.carbonWeaveAlbedo ?? null,
           bumpMap: machineTextures?.carbonWeaveBump ?? null,
-          bumpScale: 0.015,
-          metalness: 0.32,
-          roughness: 0.52,
+          bumpScale: 0.006,
+          metalness: 0.24,
+          roughness: 0.58,
+          envMapIntensity: 0.76,
         })
   );
 
@@ -584,11 +645,12 @@ export function createHypercarMesh(
         })
       : new THREE.MeshPhysicalMaterial({
           color: 0xaab7c8,
-          metalness: 0.92,
-          roughness: 0.28,
+          metalness: 0.88,
+          roughness: 0.32,
           bumpMap: machineTextures?.titaniumBrushedBump ?? null,
-          bumpScale: 0.01,
-          anisotropy: 0.75,
+          bumpScale: 0.006,
+          anisotropy: 0.65,
+          envMapIntensity: 0.85,
         })
   );
 
@@ -712,7 +774,7 @@ export function createHypercarMesh(
   const defaultUvScale: Record<BucketKey, number> = {
     hull: 0.42,
     secondary: 0.45,
-    carbon: 1.85,
+    carbon: 1.05,
     titanium: 0.85,
     cockpitInterior: 0.5,
     canopy: 0.5,
@@ -1052,20 +1114,57 @@ export function createHypercarMesh(
       addPart('hull', coreLoft);
       coreLoft.dispose();
 
-      // Ground-effect carbon venturi undertray + swept multi-plane nose splitter
-      const undertrayGeo = new THREE.BoxGeometry(1.48, 0.11, 4.42);
-      addPart('carbon', undertrayGeo, 0, -0.155, -0.32);
+      // Ground-effect carbon venturi undertray + stepped lower nose splitter wing + copper front canard foils
+      const undertrayGeo = new THREE.BoxGeometry(1.48, 0.08, 4.05);
+      addPart('carbon', undertrayGeo, 0, -0.135, -0.5);
       undertrayGeo.dispose();
 
+      const splitterBridge = createFullSpanWingGeometry([
+        { x: -0.76, y: -0.145, zFront: 2.34, zBack: 1.68, thick: 0.044 },
+        { x: -0.44, y: -0.17, zFront: 2.56, zBack: 1.54, thick: 0.048 },
+        { x: 0.0, y: -0.175, zFront: 2.62, zBack: 1.48, thick: 0.05 },
+        { x: 0.44, y: -0.17, zFront: 2.56, zBack: 1.54, thick: 0.048 },
+        { x: 0.76, y: -0.145, zFront: 2.34, zBack: 1.68, thick: 0.044 },
+      ]);
+      addPart('carbon', splitterBridge);
+      splitterBridge.dispose();
+
+      const splitterTipFin = makeSplineExtrude(
+        [
+          [1.68, -0.15],
+          [2.32, -0.15],
+          [2.16, -0.02],
+          [1.72, -0.04],
+        ],
+        0.036,
+        0.01,
+        0.01,
+        1
+      );
+      const frontCanardEndplate = makeSplineExtrude(
+        [
+          [1.42, 0.04],
+          [1.92, 0.06],
+          [1.82, 0.22],
+          [1.46, 0.2],
+        ],
+        0.034,
+        0.01,
+        0.01,
+        1
+      );
       [-1, 1].forEach((side) => {
-        const splitterWing = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.0, y: -0.13, zFront: 2.58, zBack: 1.4, thick: 0.05 },
-          { x: 0.44, y: -0.13, zFront: 2.54, zBack: 1.5, thick: 0.045 },
-          { x: 0.68, y: -0.09, zFront: 2.34, zBack: 1.72, thick: 0.038 },
+        addPart('carbon', splitterTipFin, side * 0.77, 0, 0);
+        const lanceCanard = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.86, y: 0.09, zFront: 2.04, zBack: 1.46, thick: 0.052 },
+          { x: 1.32, y: 0.14, zFront: 1.88, zBack: 1.44, thick: 0.038 },
         ]);
-        addPart('carbon', splitterWing);
-        splitterWing.dispose();
+        addPart('secondary', lanceCanard);
+        lanceCanard.dispose();
+        addPart('carbon', frontCanardEndplate, side * 1.33, 0, 0);
       });
+      splitterTipFin.dispose();
+      frontCanardEndplate.dispose();
 
       // Sculpted center nose spine crest, pitot mast & twin-fang DRL headlights
       const noseCrestLoft = createLoftedBodyGeometry(
@@ -1146,62 +1245,123 @@ export function createHypercarMesh(
       prongCollarGeo.dispose();
       noseLouverGeo.dispose();
 
-      // Compound Cranked Razor Delta Wings (root -> crank -> tip with subtle anhedral droop) + Copper Root Fairings
-      const wingletGeo = makeCenteredExtrude(
+      // Tri-Plane Compound Gull-Delta Wing System: Mainplane + Elevated Copper Cascade Wing + Slotted Carbon Flaps + Split Tip Winglets
+      const upperWingletGeo = makeSplineExtrude(
         [
-          [-2.3, -0.24],
-          [-1.56, -0.16],
-          [-1.82, 0.16],
-          [-2.24, 0.14],
+          [-2.38, -0.02],
+          [-1.62, -0.02],
+          [-2.04, 0.36],
+          [-2.44, 0.32],
         ],
-        0.055,
-        0.015,
+        0.048,
         0.012,
+        0.01,
+        2
+      );
+      const lowerVentralFinGeo = makeSplineExtrude(
+        [
+          [-2.32, -0.04],
+          [-1.68, -0.04],
+          [-1.98, -0.27],
+          [-2.34, -0.24],
+        ],
+        0.04,
+        0.01,
+        0.01,
         1
       );
-      const wingFenceGeo = new THREE.BoxGeometry(0.04, 0.14, 0.72);
+      const innerFenceGeo = makeSplineExtrude(
+        [
+          [-1.88, 0.08],
+          [-0.96, 0.09],
+          [-1.24, 0.28],
+          [-1.84, 0.25],
+        ],
+        0.036,
+        0.008,
+        0.008,
+        1
+      );
+      const outerFenceGeo = makeSplineExtrude(
+        [
+          [-2.04, 0.04],
+          [-1.26, 0.05],
+          [-1.52, 0.21],
+          [-2.0, 0.19],
+        ],
+        0.032,
+        0.008,
+        0.008,
+        1
+      );
       [-1, 1].forEach((side) => {
+        // 1. Primary 4-station cambered gull-delta wing (no coplanar root fairing!)
         const deltaCranked = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.48, y: 0.07, zFront: -0.04, zBack: -2.14, thick: 0.15 },
-          { x: 1.24, y: 0.09, zFront: -0.84, zBack: -2.18, thick: 0.1 },
-          { x: 2.02, y: -0.02, zFront: -1.52, zBack: -2.32, thick: 0.05 },
+          { x: 0.48, y: 0.06, zFront: 0.04, zBack: -2.02, thick: 0.145 },
+          { x: 0.94, y: 0.1, zFront: -0.52, zBack: -2.06, thick: 0.115 },
+          { x: 1.5, y: 0.06, zFront: -1.08, zBack: -2.14, thick: 0.082 },
+          { x: 2.04, y: -0.02, zFront: -1.56, zBack: -2.28, thick: 0.052 },
         ]);
         addPart('hull', deltaCranked);
         deltaCranked.dispose();
 
-        const rootFairing = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.48, y: 0.11, zFront: -0.12, zBack: -1.96, thick: 0.11 },
-          { x: 0.88, y: 0.11, zFront: -0.62, zBack: -2.02, thick: 0.075 },
+        // 2. Elevated secondary Copper Over-Wing Cascade Foil (0.14m clear air gap above mainplane + titanium pylons)
+        const cascadeFoil = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.56, y: 0.23, zFront: -0.92, zBack: -1.78, thick: 0.064 },
+          { x: 1.12, y: 0.25, zFront: -1.24, zBack: -1.9, thick: 0.056 },
+          { x: 1.64, y: 0.19, zFront: -1.56, zBack: -2.04, thick: 0.044 },
         ]);
-        addPart('secondary', rootFairing);
-        rootFairing.dispose();
+        addPart('secondary', cascadeFoil);
+        cascadeFoil.dispose();
 
+        addStrutBetween('titanium', side * 0.72, 0.1, -1.42, side * 0.72, 0.23, -1.42, 0.022);
+        addStrutBetween('titanium', side * 1.38, 0.08, -1.68, side * 1.38, 0.21, -1.68, 0.02);
+
+        // 3. Slotted aft carbon trailing elevon flaps (0.05m clean slot gap aft of mainplane)
         const wingFlap = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.72, y: 0.05, zFront: -2.04, zBack: -2.26, thick: 0.042 },
-          { x: 1.88, y: 0.0, zFront: -2.16, zBack: -2.36, thick: 0.034 },
+          { x: 0.64, y: 0.09, zFront: -2.08, zBack: -2.3, thick: 0.042 },
+          { x: 1.32, y: 0.08, zFront: -2.16, zBack: -2.37, thick: 0.038 },
+          { x: 1.96, y: 0.01, zFront: -2.3, zBack: -2.48, thick: 0.032 },
         ]);
         addPart('carbon', wingFlap);
         wingFlap.dispose();
 
-        // Swept compound leading-edge amber plasma rail
+        // 4. Swept leading-edge amber plasma rail positioned clearly proud of leading edge
         const leadRail = createTubeGeometry(
           [
-            [side * 0.52, 0.08, -0.06],
-            [side * 1.24, 0.095, -0.82],
-            [side * 1.98, -0.01, -1.5],
+            [side * 0.54, 0.065, 0.01],
+            [side * 0.96, 0.105, -0.5],
+            [side * 1.5, 0.065, -1.05],
+            [side * 2.01, -0.015, -1.54],
           ],
-          0.024,
-          12,
+          0.02,
+          14,
           6
         );
         addPart('accentGlow', leadRail);
         leadRail.dispose();
 
-        addPart('carbon', wingFenceGeo, side * 1.24, 0.14, -1.36, 0, side * -0.12, 0);
-        addPart('carbon', wingletGeo, side * 2.02, -0.02, 0, 0, 0, side * 0.22);
+        // 5. Lofted wingtip stabilizer pod + dual split upper/lower curved winglets + dual boundary-layer fences
+        const tipPodLoft = createLoftedBodyGeometry(
+          [
+            { z: -2.36, centerX: side * 2.04, topY: 0.03, shoulderY: 0.01, chineY: -0.02, lowerY: -0.05, keelY: -0.07, topW: 0.03, midW: 0.055, botW: 0.04 },
+            { z: -1.94, centerX: side * 2.04, topY: 0.06, shoulderY: 0.03, chineY: -0.02, lowerY: -0.07, keelY: -0.09, topW: 0.045, midW: 0.08, botW: 0.055 },
+            { z: -1.48, centerX: side * 2.04, topY: 0.01, shoulderY: 0.0, chineY: -0.02, lowerY: -0.04, keelY: -0.05, topW: 0.02, midW: 0.035, botW: 0.025 },
+          ],
+          0.55
+        );
+        addPart('titanium', tipPodLoft);
+        tipPodLoft.dispose();
+
+        addPart('carbon', upperWingletGeo, side * 2.05, 0, 0, 0, 0, side * -0.18);
+        addPart('secondary', lowerVentralFinGeo, side * 2.04, 0, 0, 0, 0, side * 0.2);
+        addPart('titanium', innerFenceGeo, side * 1.18, 0.02, 0);
+        addPart('carbon', outerFenceGeo, side * 1.58, 0.02, 0);
       });
-      wingletGeo.dispose();
-      wingFenceGeo.dispose();
+      upperWingletGeo.dispose();
+      lowerVentralFinGeo.dispose();
+      innerFenceGeo.dispose();
+      outerFenceGeo.dispose();
 
       // Low-Drag Sculpted Teardrop Canopy + Tube Halo Arch + Rich Cockpit Interior
       const tubGeo = new THREE.BoxGeometry(0.68, 0.16, 1.48);
@@ -1320,11 +1480,17 @@ export function createHypercarMesh(
       });
       gillRibGeo.dispose();
 
-      // Active Animated Rear Aero Spoiler Flaps flanking dorsal fin
-      const aeroFlapGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.032, 0.24));
+      // Active Animated Rear Aero Spoiler Airfoil Flaps flanking dorsal fin
       [-1, 1].forEach((side, idx) => {
+        const aeroFlapGeo = trackGeo(
+          createCrankedWingGeometry(side as -1 | 1, [
+            { x: -0.26, y: 0, zFront: 0.12, zBack: -0.12, thick: 0.036 },
+            { x: 0.28, y: 0.01, zFront: 0.08, zBack: -0.14, thick: 0.028 },
+          ])
+        );
+        applyBoxUVs(aeroFlapGeo, defaultUvScale.carbon);
         const flap = new THREE.Mesh(aeroFlapGeo, carbonMat);
-        flap.position.set(side * 0.46, 0.34, -2.42);
+        flap.position.set(side * 0.46, 0.4, -2.42);
         flap.rotation.set(0.24, 0, side * 0.06);
         chassisGroup.add(flap);
         animatedAeroFlaps.push({
@@ -1481,11 +1647,11 @@ export function createHypercarMesh(
     intakeVaneGeo.dispose();
     prongFlankCowlGeo.dispose();
 
-    // Swept Razor Delta Wings + Copper Root Fairings + Downward Wingtip Stabilizers
+    // Swept Razor Delta Wings + Stepped Copper Root Strakes + Downward Wingtip Stabilizers
     const wingletGeo = new THREE.BoxGeometry(0.065, 0.36, 0.72);
     const wingEdgeGeo = new THREE.BoxGeometry(1.52, 0.035, 0.085);
-    const wingFlapGeo = new THREE.BoxGeometry(1.18, 0.04, 0.22);
-    const rootFairingGeo = new THREE.BoxGeometry(0.46, 0.14, 1.68);
+    const wingFlapGeo = new THREE.BoxGeometry(1.14, 0.04, 0.2);
+    const rootFairingGeo = new THREE.BoxGeometry(0.36, 0.09, 1.56);
 
     [-1, 1].forEach((side) => {
       const deltaWingGeo = createSweptWingGeometry({
@@ -1504,11 +1670,11 @@ export function createHypercarMesh(
       addPart('hull', deltaWingGeo);
       deltaWingGeo.dispose();
 
-      // Copper-bronze root fairing & carbon trailing elevon
-      addPart('secondary', rootFairingGeo, side * 0.68, 0.09, -1.08, 0, side * -0.12, 0);
-      addPart('carbon', wingFlapGeo, side * 1.24, 0.04, -2.04, 0, side * -0.14, 0);
+      // Stepped copper root strake (clear of main upper surface) & slotted carbon trailing elevon
+      addPart('secondary', rootFairingGeo, side * 0.68, 0.155, -1.08, 0, side * -0.12, 0);
+      addPart('carbon', wingFlapGeo, side * 1.24, 0.055, -2.24, 0, side * -0.14, 0);
       // Amber leading-edge plasma rail
-      addPart('accentGlow', wingEdgeGeo, side * 1.25, 0.055, -0.74, 0, side * -0.71, side * -0.04);
+      addPart('accentGlow', wingEdgeGeo, side * 1.25, 0.055, -0.71, 0, side * -0.71, side * -0.04);
       // Downward-canted wingtip fin
       addPart('carbon', wingletGeo, side * 1.98, -0.08, -1.82, 0.15, 0, side * 0.24);
     });
@@ -1700,30 +1866,50 @@ export function createHypercarMesh(
       addPart('hull', hullLoft);
       hullLoft.dispose();
 
-      // Ground-effect carbon floor + swept forward splitter wings + chin sensor pod
-      const undertrayGeo = new THREE.BoxGeometry(1.66, 0.11, 3.9);
-      addPart('carbon', undertrayGeo, 0, -0.15, -0.15);
+      // Ground-effect carbon floor + stepped lower nose splitter wing + crimson forward canard wings + chin sensor pod
+      const undertrayGeo = new THREE.BoxGeometry(1.66, 0.08, 3.55);
+      addPart('carbon', undertrayGeo, 0, -0.135, -0.35);
       undertrayGeo.dispose();
 
       const chinSensorGeo = new THREE.BoxGeometry(0.28, 0.06, 0.4);
       addPart('titanium', chinSensorGeo, 0, -0.11, 2.04);
       chinSensorGeo.dispose();
 
-      const frontCanardFlick = new THREE.BoxGeometry(0.28, 0.032, 0.34);
+      const frontSplitterFull = createFullSpanWingGeometry([
+        { x: -0.84, y: -0.13, zFront: 2.06, zBack: 1.56, thick: 0.04 },
+        { x: -0.5, y: -0.165, zFront: 2.34, zBack: 1.46, thick: 0.044 },
+        { x: 0.0, y: -0.17, zFront: 2.46, zBack: 1.42, thick: 0.048 },
+        { x: 0.5, y: -0.165, zFront: 2.34, zBack: 1.46, thick: 0.044 },
+        { x: 0.84, y: -0.13, zFront: 2.06, zBack: 1.56, thick: 0.04 },
+      ]);
+      addPart('carbon', frontSplitterFull);
+      frontSplitterFull.dispose();
+
+      const canardTipFinGeo = makeSplineExtrude(
+        [
+          [1.56, -0.02],
+          [1.96, 0.02],
+          [1.82, 0.16],
+          [1.58, 0.14],
+        ],
+        0.032,
+        0.008,
+        0.008,
+        1
+      );
       const noseDrlGeo = new THREE.BoxGeometry(0.38, 0.042, 0.14);
       [-1, 1].forEach((side) => {
-        const chinWing = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.0, y: -0.13, zFront: 2.46, zBack: 1.28, thick: 0.05 },
-          { x: 0.5, y: -0.12, zFront: 2.32, zBack: 1.44, thick: 0.044 },
-          { x: 0.82, y: -0.06, zFront: 2.06, zBack: 1.58, thick: 0.036 },
+        const frontCanardWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.58, y: -0.02, zFront: 2.08, zBack: 1.62, thick: 0.052 },
+          { x: 1.12, y: 0.04, zFront: 1.88, zBack: 1.56, thick: 0.038 },
         ]);
-        addPart('carbon', chinWing);
-        chinWing.dispose();
+        addPart('hull', frontCanardWing);
+        frontCanardWing.dispose();
+        addPart('titanium', canardTipFinGeo, side * 1.13, 0, 0);
 
-        addPart('titanium', frontCanardFlick, side * 0.72, -0.02, 1.9, 0.08, side * -0.35, 0);
         addPart('headlight', noseDrlGeo, side * 0.45, 0.1, 2.04, 0.14, side * -0.34, side * -0.12);
       });
-      frontCanardFlick.dispose();
+      canardTipFinGeo.dispose();
       noseDrlGeo.dispose();
 
       const noseCoreSlit = new THREE.BoxGeometry(0.38, 0.038, 0.08);
@@ -1866,44 +2052,95 @@ export function createHypercarMesh(
       );
       deckLouverGeo.dispose();
 
-      // Forward-Swept Cranked Gull Stealth Wings + Lofted Crimson ECM Wingtip Pods
-      const rootStrakeGeo = new THREE.BoxGeometry(0.05, 0.13, 0.56);
-      const tipFinGeo = new THREE.BoxGeometry(0.045, 0.26, 0.6);
+      // Forward-Swept Split-Plane X-Wing System + Secondary Swept-Back Crimson Interceptor Sub-Wings + Lofted ECM Wingtip Pods
+      const rootStrakeGeo = makeSplineExtrude(
+        [
+          [-0.28, 0.12],
+          [0.36, 0.11],
+          [0.14, 0.28],
+          [-0.24, 0.25],
+        ],
+        0.04,
+        0.01,
+        0.01,
+        1
+      );
+      const tipUpperFinGeo = makeSplineExtrude(
+        [
+          [-0.22, 0.18],
+          [0.58, 0.18],
+          [0.18, 0.46],
+          [-0.26, 0.42],
+        ],
+        0.044,
+        0.012,
+        0.01,
+        2
+      );
+      const tipLowerFinGeo = makeSplineExtrude(
+        [
+          [-0.18, 0.11],
+          [0.44, 0.11],
+          [0.14, -0.1],
+          [-0.2, -0.08],
+        ],
+        0.036,
+        0.01,
+        0.01,
+        1
+      );
       const tipNeedleGeo = new THREE.CylinderGeometry(0.012, 0.026, 0.42, 8);
       tipNeedleGeo.rotateX(Math.PI / 2);
       const tipPodRingGeo = new THREE.TorusGeometry(0.118, 0.024, 8, 18);
 
       [-1, 1].forEach((side) => {
+        // 1. Primary 4-station Forward-Swept Gull Airfoil (Pearl White)
         const crankedForwardWing = createCrankedWingGeometry(side as -1 | 1, [
           { x: 0.68, y: 0.09, zFront: 0.24, zBack: -0.66, thick: 0.13 },
-          { x: 1.32, y: 0.2, zFront: 0.62, zBack: -0.22, thick: 0.095 },
-          { x: 1.9, y: 0.13, zFront: 0.92, zBack: 0.12, thick: 0.06 },
+          { x: 1.06, y: 0.19, zFront: 0.48, zBack: -0.36, thick: 0.105 },
+          { x: 1.48, y: 0.21, zFront: 0.74, zBack: -0.04, thick: 0.082 },
+          { x: 1.9, y: 0.14, zFront: 0.94, zBack: 0.16, thick: 0.058 },
         ]);
         addPart('secondary', crankedForwardWing);
         crankedForwardWing.dispose();
 
+        // 2. Lower Aft Crimson Interceptor Sub-Wing (creates aggressive X-wing scissor silhouette!)
+        const aftSubWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.64, y: -0.01, zFront: -0.44, zBack: -1.16, thick: 0.088 },
+          { x: 1.16, y: 0.02, zFront: -0.78, zBack: -1.36, thick: 0.068 },
+          { x: 1.66, y: 0.05, zFront: -1.04, zBack: -1.5, thick: 0.044 },
+        ]);
+        addPart('hull', aftSubWing);
+        aftSubWing.dispose();
+
+        // Titanium interplane X-struts joining upper forward wing and lower aft sub-wing
+        addStrutBetween('titanium', side * 1.12, 0.18, -0.2, side * 1.16, 0.03, -0.84, 0.022);
+        addStrutBetween('titanium', side * 1.56, 0.18, 0.08, side * 1.62, 0.05, -1.08, 0.02);
+
+        // 3. Slotted Carbon Trailing Aileron Flaps (clean 0.05m slot gap behind forward-swept wing)
         const wingFlap = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.82, y: 0.08, zFront: -0.58, zBack: -0.78, thick: 0.04 },
-          { x: 1.78, y: 0.13, zFront: 0.08, zBack: -0.1, thick: 0.032 },
+          { x: 0.84, y: 0.12, zFront: -0.58, zBack: -0.8, thick: 0.04 },
+          { x: 1.76, y: 0.16, zFront: 0.04, zBack: -0.15, thick: 0.032 },
         ]);
         addPart('carbon', wingFlap);
         wingFlap.dispose();
 
-        // Ice-cyan leading-edge energy tube following cranked wing sweep
+        // 4. Ice-cyan leading-edge energy tube cleanly ahead of the wing leading edge
         const leadRail = createTubeGeometry(
           [
-            [side * 0.72, 0.1, 0.24],
-            [side * 1.32, 0.21, 0.62],
-            [side * 1.88, 0.14, 0.9],
+            [side * 0.72, 0.1, 0.27],
+            [side * 1.06, 0.195, 0.51],
+            [side * 1.48, 0.215, 0.77],
+            [side * 1.88, 0.145, 0.96],
           ],
-          0.022,
-          12,
+          0.02,
+          14,
           6
         );
         addPart('accentGlow', leadRail);
         leadRail.dispose();
 
-        // Lofted crimson wingtip ECM torpedo pod
+        // 5. Lofted crimson wingtip ECM torpedo pod + dual split upper/lower curved fins
         const px = side * 1.92;
         const tipPodLoft = createLoftedBodyGeometry(
           [
@@ -1918,45 +2155,55 @@ export function createHypercarMesh(
         tipPodLoft.dispose();
 
         addPart('accentGlow', tipPodRingGeo, px, 0.14, 1.06);
-        addPart('carbon', tipFinGeo, side * 1.98, 0.25, 0.28, -0.15, 0, side * -0.28);
-        addPart('carbon', rootStrakeGeo, side * 0.9, 0.14, 0.12, 0, side * 0.45, 0);
+        addPart('carbon', tipUpperFinGeo, side * 1.98, 0, 0, 0, 0, side * -0.28);
+        addPart('titanium', tipLowerFinGeo, side * 1.96, 0, 0, 0, 0, side * 0.24);
+        addPart('carbon', rootStrakeGeo, side * 0.9, 0.04, 0, 0, side * 0.42, 0);
         addPart('titanium', tipNeedleGeo, px, 0.14, 1.5);
       });
       rootStrakeGeo.dispose();
-      tipFinGeo.dispose();
+      tipUpperFinGeo.dispose();
+      tipLowerFinGeo.dispose();
       tipNeedleGeo.dispose();
       tipPodRingGeo.dispose();
 
-      // Swept Canted V-Tail Twin Stabilizers + Cryogenic Manifold Tubes + Active Rear Airbrake Flaps
-      const vTailBodyGeo = makeCenteredExtrude(
+      // Swept Canted V-Tail Twin Stabilizers (Zero-Overlap Single Main Fin + Stepped Tip Cap) + Horizontal Carbon Tail Winglets
+      const vTailBodyGeo = makeSplineExtrude(
         [
           [-2.24, 0.0],
           [-1.36, 0.0],
-          [-1.94, 0.8],
-          [-2.36, 0.76],
+          [-1.9, 0.72],
+          [-2.34, 0.68],
         ],
         0.085,
         0.02,
         0.02,
         2
       );
-      const vTailOuterFairing = makeCenteredExtrude(
+      const vTailTipFinGeo = makeSplineExtrude(
         [
-          [-2.06, 0.06],
-          [-1.48, 0.06],
-          [-1.88, 0.56],
-          [-2.2, 0.54],
+          [-2.34, 0.69],
+          [-1.9, 0.73],
+          [-2.06, 0.9],
+          [-2.42, 0.87],
         ],
-        0.095,
-        0.015,
-        0.015,
+        0.068,
+        0.014,
+        0.014,
         1
       );
-      const vTailTrimGeo = new THREE.BoxGeometry(0.04, 0.68, 0.06);
+      const vTailTrimGeo = new THREE.BoxGeometry(0.04, 0.64, 0.055);
       [-1, 1].forEach((side) => {
         addPart('hull', vTailBodyGeo, side * 0.72, 0.24, 0, 0, 0, side * -0.46);
-        addPart('secondary', vTailOuterFairing, side * 0.72, 0.24, 0, 0, 0, side * -0.46);
-        addPart('accentGlow', vTailTrimGeo, side * 0.9, 0.59, -1.78, -0.48, 0, side * -0.46);
+        addPart('secondary', vTailTipFinGeo, side * 0.72, 0.24, 0, 0, 0, side * -0.46);
+        addPart('accentGlow', vTailTrimGeo, side * 0.91, 0.59, -1.78, -0.48, 0, side * -0.46);
+
+        // Horizontal outboard carbon tailplane winglet flanking each V-tail base
+        const rearOutboardWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.72, y: 0.24, zFront: -1.7, zBack: -2.22, thick: 0.058 },
+          { x: 1.32, y: 0.21, zFront: -1.94, zBack: -2.28, thick: 0.042 },
+        ]);
+        addPart('carbon', rearOutboardWing);
+        rearOutboardWing.dispose();
 
         const cryoTube = createTubeGeometry(
           [
@@ -1972,14 +2219,20 @@ export function createHypercarMesh(
         cryoTube.dispose();
       });
       vTailBodyGeo.dispose();
-      vTailOuterFairing.dispose();
+      vTailTipFinGeo.dispose();
       vTailTrimGeo.dispose();
 
-      // Active Rear Aero Split Flaps (micro-trim at idle, tuck sleekly on boost)
-      const activeFlapGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.032, 0.22));
+      // Active Rear Aero Split Airfoil Flaps (micro-trim at idle, tuck sleekly on boost)
       [-1, 1].forEach((side, idx) => {
+        const activeFlapGeo = trackGeo(
+          createCrankedWingGeometry(side as -1 | 1, [
+            { x: -0.22, y: 0, zFront: 0.11, zBack: -0.11, thick: 0.034 },
+            { x: 0.23, y: 0.01, zFront: 0.07, zBack: -0.13, thick: 0.026 },
+          ])
+        );
+        applyBoxUVs(activeFlapGeo, defaultUvScale.secondary);
         const flap = new THREE.Mesh(activeFlapGeo, secondaryMat);
-        flap.position.set(side * 0.36, 0.38, -2.14);
+        flap.position.set(side * 0.36, 0.42, -2.14);
         flap.rotation.set(0.22, 0, side * 0.08);
         chassisGroup.add(flap);
         animatedAeroFlaps.push({
@@ -2212,8 +2465,8 @@ export function createHypercarMesh(
       addPart('secondary', fWingGeo);
       fWingGeo.dispose();
 
-      addPart('accentGlow', wingLeadRailGeo, side * 1.3, 0.12, 0.56, 0, side * 0.49, side * 0.04);
-      addPart('carbon', wingAftFlapGeo, side * 1.28, 0.09, -0.26, 0, side * 0.56, side * 0.04);
+      addPart('accentGlow', wingLeadRailGeo, side * 1.3, 0.12, 0.59, 0, side * 0.49, side * 0.04);
+      addPart('carbon', wingAftFlapGeo, side * 1.28, 0.1, -0.34, 0, side * 0.56, side * 0.04);
 
       // Sleek tapered wingtip ECM pod + cyan glow ring + outward carbon winglet
       addPart('hull', tipPodBodyGeo, side * 1.9, 0.14, 0.52, 0, 0, 0, 1, 1, 1, 'keep');
@@ -2404,20 +2657,20 @@ export function createHypercarMesh(
       drlBladeGeo.dispose();
       fenderGillGeo.dispose();
 
-      // Carbon Venturi Floor, Swept Multi-Plane Front Splitter + Titanium Turnbuckle Tie-Rods + Hood NACA Duct
-      const undertrayGeo = new THREE.BoxGeometry(1.96, 0.11, 4.5);
-      addPart('carbon', undertrayGeo, 0, -0.155, -0.05);
+      // Carbon Venturi Floor, Stepped Lower Multi-Plane Front Splitter + Titanium Turnbuckle Tie-Rods + Hood NACA Duct
+      const undertrayGeo = new THREE.BoxGeometry(1.96, 0.08, 4.15);
+      addPart('carbon', undertrayGeo, 0, -0.135, -0.25);
       undertrayGeo.dispose();
 
-      [-1, 1].forEach((side) => {
-        const splitterWing = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.0, y: -0.13, zFront: 2.74, zBack: 1.45, thick: 0.05 },
-          { x: 0.62, y: -0.13, zFront: 2.62, zBack: 1.5, thick: 0.045 },
-          { x: 0.96, y: -0.09, zFront: 2.42, zBack: 1.58, thick: 0.04 },
-        ]);
-        addPart('carbon', splitterWing);
-        splitterWing.dispose();
-      });
+      const fullFrontSplitter = createFullSpanWingGeometry([
+        { x: -0.96, y: -0.13, zFront: 2.4, zBack: 1.62, thick: 0.04 },
+        { x: -0.62, y: -0.165, zFront: 2.62, zBack: 1.54, thick: 0.045 },
+        { x: 0.0, y: -0.175, zFront: 2.74, zBack: 1.48, thick: 0.05 },
+        { x: 0.62, y: -0.165, zFront: 2.62, zBack: 1.54, thick: 0.045 },
+        { x: 0.96, y: -0.13, zFront: 2.4, zBack: 1.62, thick: 0.04 },
+      ]);
+      addPart('carbon', fullFrontSplitter);
+      fullFrontSplitter.dispose();
 
       const tieRodGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.26, 6);
       [-0.36, 0.36].forEach((tx) => addPart('titanium', tieRodGeo, tx, -0.04, 2.5, -0.35, 0, 0));
@@ -2474,34 +2727,52 @@ export function createHypercarMesh(
       bargeboardGeo.dispose();
       sideExhaustSlit.dispose();
 
-      // Swept Front Canards + Dive Planes + Endplates
-      const canardEndplateGeo = new THREE.BoxGeometry(0.045, 0.18, 0.54);
-      const divePlaneGeo = new THREE.BoxGeometry(0.42, 0.028, 0.26);
+      // Multi-Plane Front Canards (Lower Cobalt Wing + Upper Carbon Dive-Plane Airfoil + Curved Spline Endplate)
+      const canardEndplateGeo = makeSplineExtrude(
+        [
+          [1.06, -0.04],
+          [1.68, -0.02],
+          [1.58, 0.2],
+          [1.1, 0.18],
+        ],
+        0.042,
+        0.012,
+        0.01,
+        2
+      );
       [-1, 1].forEach((side) => {
         const canardWing = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.74, y: -0.02, zFront: 2.0, zBack: 1.24, thick: 0.08 },
-          { x: 1.44, y: 0.04, zFront: 1.66, zBack: 1.12, thick: 0.045 },
+          { x: 0.74, y: -0.02, zFront: 2.0, zBack: 1.24, thick: 0.075 },
+          { x: 1.1, y: 0.01, zFront: 1.84, zBack: 1.18, thick: 0.058 },
+          { x: 1.42, y: 0.04, zFront: 1.66, zBack: 1.12, thick: 0.044 },
         ]);
         addPart('secondary', canardWing);
         canardWing.dispose();
 
+        // Upper dive-plane airfoil clearly stacked above main canard (0.06m clear air gap)
+        const upperDiveWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.8, y: 0.09, zFront: 1.72, zBack: 1.28, thick: 0.046 },
+          { x: 1.38, y: 0.13, zFront: 1.54, zBack: 1.16, thick: 0.036 },
+        ]);
+        addPart('carbon', upperDiveWing);
+        upperDiveWing.dispose();
+
         const canardRail = createTubeGeometry(
           [
-            [side * 0.78, 0.0, 1.98],
-            [side * 1.42, 0.05, 1.66],
+            [side * 0.78, -0.01, 2.01],
+            [side * 1.1, 0.015, 1.86],
+            [side * 1.4, 0.045, 1.68],
           ],
-          0.018,
-          8,
+          0.016,
+          10,
           6
         );
         addPart('accentGlow', canardRail);
         canardRail.dispose();
 
-        addPart('carbon', canardEndplateGeo, side * 1.45, 0.05, 1.39);
-        addPart('carbon', divePlaneGeo, side * 1.24, 0.09, 1.48, 0.12, side * -0.25, side * 0.08);
+        addPart('carbon', canardEndplateGeo, side * 1.44, 0, 0);
       });
       canardEndplateGeo.dispose();
-      divePlaneGeo.dispose();
 
       // Smoked Sculpted GT Bubble Canopy + Tube Roll-Cage + Roof Airbox Snorkel
       const tubGeo = new THREE.BoxGeometry(0.76, 0.15, 1.54);
@@ -2600,68 +2871,131 @@ export function createHypercarMesh(
         exhaustPipe.dispose();
       });
 
-      // Curved Swan-Neck Pylons + Cranked Carbon GT Mainplane + Animated Active DRS Flap
-      const wingEndplateGeo = makeCenteredExtrude(
+      // Triple-Element Vision-GT Active Rear Wing Stack: Lower Beam Wing + Seamless Curved Mainplane + Elevated Cobalt Cascade Foil + Animated DRS Flap + Curved Swan-Neck Pylons & Sculpted Spline Endplates
+      const wingEndplateGeo = makeSplineExtrude(
         [
-          [-2.42, 0.52],
-          [-1.78, 0.62],
-          [-1.88, 1.04],
-          [-2.46, 1.0],
+          [-2.48, 0.54],
+          [-1.76, 0.6],
+          [-1.88, 1.09],
+          [-2.52, 1.04],
         ],
-        0.055,
-        0.015,
-        0.015,
+        0.048,
+        0.014,
+        0.012,
+        2
+      );
+      const outerEndplateTabGeo = makeSplineExtrude(
+        [
+          [-2.44, 0.72],
+          [-1.9, 0.76],
+          [-1.98, 1.05],
+          [-2.48, 1.02],
+        ],
+        0.028,
+        0.008,
+        0.008,
         1
       );
-      const endplateGlowGeo = new THREE.BoxGeometry(0.035, 0.04, 0.48);
-      const clevisGeo = new THREE.BoxGeometry(0.11, 0.09, 0.36);
+      const endplateGlowGeo = new THREE.BoxGeometry(0.026, 0.036, 0.44);
+      const clevisGeo = new THREE.BoxGeometry(0.11, 0.08, 0.34);
 
       [-1, 1].forEach((side) => {
         const swanCurve = createTubeGeometry(
           [
             [side * 0.56, 0.3, -1.65],
             [side * 0.62, 0.76, -1.86],
-            [side * 0.62, 0.94, -2.02],
+            [side * 0.62, 0.96, -2.02],
             [side * 0.62, 0.87, -2.08],
           ],
-          0.042,
+          0.04,
           14,
           8
         );
         addPart('secondary', swanCurve);
         swanCurve.dispose();
 
-        addPart('titanium', clevisGeo, side * 0.62, 0.89, -2.04);
-        addPart('secondary', wingEndplateGeo, side * 1.19, 0, 0);
-        addPart('accentGlow', endplateGlowGeo, side * 1.22, 0.89, -2.16, 0.08, 0, 0);
-
-        const crankedMainWing = createCrankedWingGeometry(side as -1 | 1, [
-          { x: 0.0, y: 0.82, zFront: -1.82, zBack: -2.26, thick: 0.095 },
-          { x: 0.62, y: 0.84, zFront: -1.84, zBack: -2.26, thick: 0.088 },
-          { x: 1.18, y: 0.85, zFront: -1.9, zBack: -2.3, thick: 0.075 },
-        ]);
-        addPart('carbon', crankedMainWing);
-        crankedMainWing.dispose();
+        addPart('titanium', clevisGeo, side * 0.62, 0.88, -2.02);
+        addPart('secondary', wingEndplateGeo, side * 1.24, 0, 0);
+        addPart('carbon', outerEndplateTabGeo, side * 1.28, 0, 0);
+        addPart('accentGlow', endplateGlowGeo, side * 1.3, 0.9, -2.2, 0.08, 0, 0);
       });
       wingEndplateGeo.dispose();
+      outerEndplateTabGeo.dispose();
       endplateGlowGeo.dispose();
       clevisGeo.dispose();
 
-      const drsPodGeo = new THREE.BoxGeometry(0.16, 0.1, 0.28);
-      addPart('titanium', drsPodGeo, 0, 0.88, -2.14);
+      // Element 1: Lower Rear Carbon Beam Wing framing the twin afterburners
+      const beamWing = createFullSpanWingGeometry([
+        { x: -0.94, y: 0.45, zFront: -1.96, zBack: -2.26, thick: 0.05 },
+        { x: -0.45, y: 0.43, zFront: -1.94, zBack: -2.24, thick: 0.058 },
+        { x: 0.0, y: 0.41, zFront: -1.92, zBack: -2.22, thick: 0.062 },
+        { x: 0.45, y: 0.43, zFront: -1.94, zBack: -2.24, thick: 0.058 },
+        { x: 0.94, y: 0.45, zFront: -1.96, zBack: -2.26, thick: 0.05 },
+      ]);
+      addPart('carbon', beamWing);
+      beamWing.dispose();
+
+      // Element 2: Continuous Seamless Curved Carbon Mainplane (zero center-cap seam!)
+      const continuousMainWing = createFullSpanWingGeometry([
+        { x: -1.21, y: 0.85, zFront: -1.88, zBack: -2.26, thick: 0.072 },
+        { x: -0.62, y: 0.83, zFront: -1.83, zBack: -2.23, thick: 0.086 },
+        { x: 0.0, y: 0.81, zFront: -1.8, zBack: -2.22, thick: 0.092 },
+        { x: 0.62, y: 0.83, zFront: -1.83, zBack: -2.23, thick: 0.086 },
+        { x: 1.21, y: 0.85, zFront: -1.88, zBack: -2.26, thick: 0.072 },
+      ]);
+      addPart('carbon', continuousMainWing);
+      continuousMainWing.dispose();
+
+      // Element 3: Elevated Deep-Cobalt Upper Cascade Foil (clear 0.055m slot gap above mainplane + titanium slot-gap brackets)
+      const upperCascadeWing = createFullSpanWingGeometry([
+        { x: -1.2, y: 0.95, zFront: -1.98, zBack: -2.22, thick: 0.044 },
+        { x: -0.6, y: 0.93, zFront: -1.94, zBack: -2.18, thick: 0.048 },
+        { x: 0.0, y: 0.91, zFront: -1.92, zBack: -2.16, thick: 0.05 },
+        { x: 0.6, y: 0.93, zFront: -1.94, zBack: -2.18, thick: 0.048 },
+        { x: 1.2, y: 0.95, zFront: -1.98, zBack: -2.22, thick: 0.044 },
+      ]);
+      addPart('secondary', upperCascadeWing);
+      upperCascadeWing.dispose();
+
+      [-0.86, -0.34, 0.34, 0.86].forEach((bx) => {
+        addStrutBetween('titanium', bx, 0.84, -2.06, bx, 0.93, -2.08, 0.016);
+      });
+
+      const drsPodGeo = new THREE.BoxGeometry(0.16, 0.09, 0.26);
+      addPart('titanium', drsPodGeo, 0, 0.91, -2.16);
       drsPodGeo.dispose();
-      const drsPodGlow = new THREE.BoxGeometry(0.1, 0.04, 0.06);
-      addPart('accentGlow', drsPodGlow, 0, 0.88, -2.29);
+      const drsPodGlow = new THREE.BoxGeometry(0.1, 0.036, 0.05);
+      addPart('accentGlow', drsPodGlow, 0, 0.91, -2.31);
       drsPodGlow.dispose();
 
-      const wingTrim = new THREE.BoxGeometry(2.38, 0.032, 0.065);
-      addPart('accentGlow', wingTrim, 0, 0.85, -2.33);
+      const wingTrim = createTubeGeometry(
+        [
+          [-1.18, 0.85, -2.29],
+          [-0.6, 0.83, -2.26],
+          [0.0, 0.81, -2.25],
+          [0.6, 0.83, -2.26],
+          [1.18, 0.85, -2.29],
+        ],
+        0.014,
+        16,
+        6
+      );
+      addPart('accentGlow', wingTrim);
       wingTrim.dispose();
 
-      // Animated Active DRS Upper Carbon Flap
-      const drsFlapGeo = trackGeo(new THREE.BoxGeometry(2.32, 0.045, 0.17));
+      // Element 4: Animated Active DRS Upper Carbon Airfoil Flap cleanly separated above cascade foil
+      const drsFlapGeo = trackGeo(
+        createFullSpanWingGeometry([
+          { x: -1.18, y: 0.018, zFront: 0.06, zBack: -0.1, thick: 0.036 },
+          { x: -0.6, y: 0.008, zFront: 0.08, zBack: -0.08, thick: 0.04 },
+          { x: 0.0, y: 0.0, zFront: 0.085, zBack: -0.075, thick: 0.042 },
+          { x: 0.6, y: 0.008, zFront: 0.08, zBack: -0.08, thick: 0.04 },
+          { x: 1.18, y: 0.018, zFront: 0.06, zBack: -0.1, thick: 0.036 },
+        ])
+      );
+      applyBoxUVs(drsFlapGeo, defaultUvScale.carbon);
       const drsFlapMesh = new THREE.Mesh(drsFlapGeo, carbonMat);
-      drsFlapMesh.position.set(0, 0.93, -2.28);
+      drsFlapMesh.position.set(0, 1.03, -2.32);
       drsFlapMesh.rotation.set(0.24, 0, 0);
       chassisGroup.add(drsFlapMesh);
       animatedAeroFlaps.push({
@@ -3693,9 +4027,9 @@ export function createHypercarMesh(
     castShadow: boolean;
     receiveShadow: boolean;
   }[] = [
-    { key: 'hull', mat: hullMat, castShadow: effectiveCastShadow, receiveShadow: true },
-    { key: 'secondary', mat: secondaryMat, castShadow: effectiveCastShadow, receiveShadow: true },
-    { key: 'carbon', mat: carbonMat, castShadow: effectiveCastShadow, receiveShadow: true },
+    { key: 'hull', mat: hullMat, castShadow: effectiveCastShadow, receiveShadow: false },
+    { key: 'secondary', mat: secondaryMat, castShadow: effectiveCastShadow, receiveShadow: false },
+    { key: 'carbon', mat: carbonMat, castShadow: effectiveCastShadow, receiveShadow: false },
     { key: 'titanium', mat: brushedTitaniumMat, castShadow: effectiveCastShadow, receiveShadow: false },
     { key: 'cockpitInterior', mat: cockpitInteriorMat, castShadow: false, receiveShadow: false },
     { key: 'accentGlow', mat: accentGlowMat, castShadow: false, receiveShadow: false },
