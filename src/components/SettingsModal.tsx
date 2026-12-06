@@ -318,7 +318,7 @@ export function SettingsModal({
                     <span className="text-sm font-bold text-white">自機モデル品質</span>
                   </div>
                   <span className="text-[11px] text-slate-400">
-                    重い場合は現行モデルに戻せます
+                    重い場合は軽量版に切り替えられます
                   </span>
                 </div>
                 <div className="mt-2.5 grid grid-cols-2 gap-2">
@@ -331,9 +331,9 @@ export function SettingsModal({
                         : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <div className="text-xs font-bold">ハイクオリティ</div>
+                    <div className="text-xs font-bold">ハイクオリティ（次世代）</div>
                     <div className="mt-0.5 text-[10px] text-slate-400">
-                      高精細パーツ＋可動ブースター
+                      流線造形＋可動エアロ・ブースター
                     </div>
                   </button>
                   <button
@@ -345,9 +345,9 @@ export function SettingsModal({
                         : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <div className="text-xs font-bold">スタンダード（現行）</div>
+                    <div className="text-xs font-bold">軽量版（スタンダード）</div>
                     <div className="mt-0.5 text-[10px] text-slate-400">
-                      軽量・従来モデル
+                      従来のハイクオリティ造形
                     </div>
                   </button>
                 </div>

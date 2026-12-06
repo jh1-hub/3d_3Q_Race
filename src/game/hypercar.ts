@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ChassisStyle, PlayerModelDetail } from './types';
 
 export interface MachineSurfaceTextures {
@@ -174,10 +174,186 @@ function makeCenteredExtrude(
   return geo;
 }
 
+interface CrankedWingSection {
+  x: number;
+  y: number;
+  zFront: number;
+  zBack: number;
+  thick: number;
+  camberPeak?: number;
+}
+
 /**
- * Builds a single merged 6-blade titanium turbine impeller + center spinner cone for thruster throats.
+ * Lofts a multi-span cranked/dihedral/anhedral airfoil wing across 2+ span stations.
+ * Mirrors X and flips triangle winding cleanly for side = -1.
  */
-function createTurbineRotorGeometry(radius: number): THREE.BufferGeometry {
+function createCrankedWingGeometry(
+  side: -1 | 1,
+  sections: CrankedWingSection[],
+  creaseAngle = 0.62
+): THREE.BufferGeometry {
+  const makeSection = (sec: CrankedWingSection): [number, number, number][] => {
+    const peak = sec.camberPeak ?? 0.34;
+    const x = side * sec.x;
+    const chord = sec.zFront - sec.zBack;
+    const zPeak = sec.zFront - chord * peak;
+    const zMidB = sec.zFront - chord * 0.72;
+    const y = sec.y;
+    const t = sec.thick;
+    return [
+      [x, y - t * 0.08, sec.zFront],
+      [x, y + t * 0.56, zPeak],
+      [x, y + t * 0.28, zMidB],
+      [x, y + t * 0.04, sec.zBack],
+      [x, y - t * 0.22, zMidB],
+      [x, y - t * 0.34, zPeak],
+    ];
+  };
+
+  const rings = sections.map(makeSection);
+  const positions: number[] = [];
+  const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
+    if (side === 1) {
+      positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    } else {
+      positions.push(a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2]);
+    }
+  };
+
+  const n = 6;
+  for (let s = 0; s < rings.length - 1; s++) {
+    const r = rings[s];
+    const t = rings[s + 1];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      pushTri(r[i], t[i], t[j]);
+      pushTri(r[i], t[j], r[j]);
+    }
+  }
+
+  const rootRing = rings[0];
+  const tipRing = rings[rings.length - 1];
+  for (let i = 1; i < n - 1; i++) {
+    pushTri(tipRing[0], tipRing[i], tipRing[i + 1]);
+    pushTri(rootRing[0], rootRing[i + 1], rootRing[i]);
+  }
+
+  let geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo = toCreasedNormals(geo, creaseAngle);
+  const vCount = geo.attributes.position.count;
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(vCount * 2), 2));
+  return geo;
+}
+
+interface LoftStation {
+  z: number;
+  centerX?: number;
+  topY: number;
+  shoulderY: number;
+  chineY: number;
+  lowerY: number;
+  keelY: number;
+  topW: number;
+  midW: number;
+  botW: number;
+}
+
+/**
+ * Lofts a sculpted 8-point aerodynamic fuselage/nacelle/pod across ordered rear-to-front Z stations,
+ * with smooth clearcoat curvature along curved seams and crisp chine creases above `creaseAngle`.
+ */
+function createLoftedBodyGeometry(
+  stations: LoftStation[],
+  creaseAngle = 0.56
+): THREE.BufferGeometry {
+  const buildRing = (st: LoftStation): [number, number, number][] => {
+    const cx = st.centerX ?? 0;
+    const tw = Math.max(0.004, st.topW);
+    const mw = Math.max(0.006, st.midW);
+    const bw = Math.max(0.004, st.botW);
+    // Ordered strictly clockwise when viewed from +Z so outward normals point radially out
+    return [
+      [cx, st.topY, st.z],
+      [cx + tw, st.shoulderY, st.z],
+      [cx + mw, st.chineY, st.z],
+      [cx + bw, st.lowerY, st.z],
+      [cx, st.keelY, st.z],
+      [cx - bw, st.lowerY, st.z],
+      [cx - mw, st.chineY, st.z],
+      [cx - tw, st.shoulderY, st.z],
+    ];
+  };
+
+  const rings = stations.map(buildRing);
+  const positions: number[] = [];
+  const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  };
+
+  const n = 8;
+  for (let s = 0; s < rings.length - 1; s++) {
+    const r = rings[s];
+    const f = rings[s + 1];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      pushTri(r[i], f[i], f[j]);
+      pushTri(r[i], f[j], r[j]);
+    }
+  }
+
+  // Rear (-Z) cap at rings[0]
+  const firstSt = stations[0];
+  const rearCenter: [number, number, number] = [
+    firstSt.centerX ?? 0,
+    (firstSt.topY + firstSt.keelY) * 0.5,
+    firstSt.z,
+  ];
+  const r0 = rings[0];
+  for (let i = 0; i < n; i++) {
+    pushTri(rearCenter, r0[i], r0[(i + 1) % n]);
+  }
+
+  // Front (+Z) cap at rings[last]
+  const lastSt = stations[stations.length - 1];
+  const frontCenter: [number, number, number] = [
+    lastSt.centerX ?? 0,
+    (lastSt.topY + lastSt.keelY) * 0.5,
+    lastSt.z,
+  ];
+  const rLast = rings[rings.length - 1];
+  for (let i = 0; i < n; i++) {
+    pushTri(frontCenter, rLast[(i + 1) % n], rLast[i]);
+  }
+
+  let geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo = toCreasedNormals(geo, creaseAngle);
+  const vCount = geo.attributes.position.count;
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(vCount * 2), 2));
+  return geo;
+}
+
+/**
+ * Builds a smooth curved TubeGeometry along 3D spline control points (for canopy frames,
+ * swan-neck wing pylons, intake lip arches, and cryogenic exhaust manifolds).
+ */
+function createTubeGeometry(
+  points: [number, number, number][],
+  radius: number,
+  tubularSegments = 16,
+  radialSegments = 8
+): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+  const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, false).toNonIndexed();
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a single merged multi-blade titanium turbine impeller + center spinner cone for thruster throats.
+ */
+function createTurbineRotorGeometry(radius: number, bladeCount = 6): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const mat4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -189,14 +365,14 @@ function createTurbineRotorGeometry(radius: number): THREE.BufferGeometry {
   hub.rotateX(Math.PI / 2);
   parts.push(hub);
 
-  const cone = new THREE.ConeGeometry(radius * 0.21, 0.13, 10).toNonIndexed();
+  const cone = new THREE.ConeGeometry(radius * 0.21, 0.14, 10).toNonIndexed();
   cone.rotateX(-Math.PI / 2);
-  cone.translate(0, 0, -0.075);
+  cone.translate(0, 0, -0.08);
   parts.push(cone);
 
-  const bladeTemplate = new THREE.BoxGeometry(radius * 0.56, radius * 0.16, 0.022).toNonIndexed();
-  for (let i = 0; i < 6; i++) {
-    const angle = (i * Math.PI) / 3;
+  const bladeTemplate = new THREE.BoxGeometry(radius * 0.56, radius * 0.14, 0.022).toNonIndexed();
+  for (let i = 0; i < bladeCount; i++) {
+    const angle = (i * Math.PI * 2) / bladeCount;
     const blade = bladeTemplate.clone();
     // Pitch blade around X first, then place radially around Z
     e.set(0.46, 0, 0);
@@ -228,9 +404,9 @@ function createTurbineRotorGeometry(radius: number): THREE.BufferGeometry {
 }
 
 /**
- * Builds an 8-petal articulated titanium exhaust vectoring iris collar merged into 1 BufferGeometry.
+ * Builds an articulated multi-petal titanium exhaust vectoring iris collar merged into 1 BufferGeometry.
  */
-function createVectorIrisGeometry(radius: number): THREE.BufferGeometry {
+function createVectorIrisGeometry(radius: number, petalCount = 8): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const mat4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -238,9 +414,10 @@ function createVectorIrisGeometry(radius: number): THREE.BufferGeometry {
   const p = new THREE.Vector3();
   const s = new THREE.Vector3(1, 1, 1);
 
-  const petalTemplate = new THREE.BoxGeometry(radius * 0.52, 0.042, 0.19).toNonIndexed();
-  for (let i = 0; i < 8; i++) {
-    const angle = (i * Math.PI) / 4;
+  const petalWidth = (radius * 4.1) / petalCount;
+  const petalTemplate = new THREE.BoxGeometry(petalWidth, 0.042, 0.2).toNonIndexed();
+  for (let i = 0; i < petalCount; i++) {
+    const angle = (i * Math.PI * 2) / petalCount;
     const petal = petalTemplate.clone();
     // Tilt petal inward slightly aft so it forms a tapered jet nozzle collar
     e.set(-0.22, 0, 0);
@@ -293,7 +470,9 @@ export function createHypercarMesh(
   const effectiveCastShadow = isGhost ? false : castShadow;
   const isPlayerChassis =
     chassisStyle === 'phantom' || chassisStyle === 'valkyrie' || chassisStyle === 'tempest';
-  const isUltraPlayer = !isGhost && detailTier === 'ultra' && isPlayerChassis;
+  const isNextGenUltra = !isGhost && detailTier === 'ultra' && isPlayerChassis;
+  const isLegacyUltra = !isGhost && detailTier === 'standard' && isPlayerChassis;
+  const hasAnimatedBoosters = !isGhost && isPlayerChassis;
 
   const root = new THREE.Group();
   const chassisGroup = new THREE.Group();
@@ -583,9 +762,20 @@ export function createHypercarMesh(
     rotor: THREE.Mesh;
     iris: THREE.Mesh;
     plasmaRing: THREE.Mesh;
+    secondaryRing?: THREE.Mesh;
+    shockCone?: THREE.Mesh;
     baseRingZ: number;
+    baseSecondaryRingZ?: number;
+    baseConeZ?: number;
     phase: number;
     sign: number;
+  }[] = [];
+  const animatedAeroFlaps: {
+    mesh: THREE.Mesh;
+    baseRotX: number;
+    cruiseTilt: number;
+    boostTilt: number;
+    phase: number;
   }[] = [];
 
   // Shared multi-stage turbine levitation pod geometries (disposed after bucketing)
@@ -615,6 +805,13 @@ export function createHypercarMesh(
     addPart('carbon', podStatorRingGeo, px, py - 0.07 * scale, pz, 0, 0, 0, scale, scale, scale, 'box');
     addPart('accentGlow', podOuterCoilGeo, px, py - 0.12 * scale, pz, 0, 0, 0, scale, scale, scale, 'box');
     addPart('accentGlow', podInnerCoreGeo, px, py - 0.125 * scale, pz, 0, 0, 0, scale, scale, scale, 'box');
+    if (isNextGenUltra) {
+      // Lower anti-vortex stabilizer strake skirt around pod lip
+      const finGeo = new THREE.BoxGeometry(0.03 * scale, 0.085 * scale, 0.52 * scale);
+      const sign = px >= 0 ? 1 : -1;
+      addPart('carbon', finGeo, px + sign * 0.43 * scale, py + 0.03 * scale, pz);
+      finGeo.dispose();
+    }
   };
 
   // Ultra Player Cockpit Interior & Mechanical Suspension Wishbones (merged into shared buckets -> 0 extra draw calls)
@@ -671,7 +868,7 @@ export function createHypercarMesh(
     addStrutBetween('carbon', innerPodX, podY + 0.02, podZ, hullEdgeX, hullAttachY - 0.06, podZ, 0.044);
   };
 
-  const addUltraCockpitInterior = (floorY: number, cz: number, widthScale: number) => {
+  const addUltraCockpitInterior = (floorY: number, cz: number, widthScale: number, nextGen = false) => {
     const backrest = new THREE.BoxGeometry(0.42 * widthScale, 0.26, 0.09);
     addPart('cockpitInterior', backrest, 0, floorY + 0.13, cz - 0.34, -0.24, 0, 0);
     backrest.dispose();
@@ -695,6 +892,37 @@ export function createHypercarMesh(
       addPart('accentGlow', hudWing, s * 0.18 * widthScale, floorY + 0.16, cz + 0.56, -0.32, s * -0.24, 0)
     );
     hudWing.dispose();
+
+    if (nextGen) {
+      // Sculpted steering wheel crossbeam + HANS shoulder bolsters + curved panoramic holo HUD visor
+      const yokeBridge = new THREE.BoxGeometry(0.28 * widthScale, 0.04, 0.04);
+      addPart('titanium', yokeBridge, 0, floorY + 0.11, cz + 0.34, 0.18, 0, 0);
+      yokeBridge.dispose();
+
+      const yokeDisplay = new THREE.BoxGeometry(0.12 * widthScale, 0.045, 0.02);
+      addPart('accentGlow', yokeDisplay, 0, floorY + 0.11, cz + 0.31, 0.18, 0, 0);
+      yokeDisplay.dispose();
+
+      const hansArm = new THREE.BoxGeometry(0.06, 0.08, 0.22);
+      [-1, 1].forEach((s) =>
+        addPart('secondary', hansArm, s * 0.15 * widthScale, floorY + 0.22, cz - 0.28, -0.2, s * -0.12, 0)
+      );
+      hansArm.dispose();
+
+      const holoArch = createTubeGeometry(
+        [
+          [-0.24 * widthScale, floorY + 0.14, cz + 0.52],
+          [-0.12 * widthScale, floorY + 0.2, cz + 0.62],
+          [0.12 * widthScale, floorY + 0.2, cz + 0.62],
+          [0.24 * widthScale, floorY + 0.14, cz + 0.52],
+        ],
+        0.014,
+        12,
+        6
+      );
+      addPart('accentGlow', holoArch, 0, 0, 0, 0, 0, 0, 1, 1, 1, 'box');
+      holoArch.dispose();
+    }
   };
 
   // Shared multi-stage afterburner nozzle helper
@@ -741,14 +969,16 @@ export function createHypercarMesh(
     coreDiskGeo.dispose();
     petalRingGeo.dispose();
 
-    if (isUltraPlayer) {
+    if (hasAnimatedBoosters) {
+      const bladeCount = isNextGenUltra ? 8 : 6;
+      const petalCount = isNextGenUltra ? 10 : 8;
       // Articulated Rear Boost Mechanism: spinning turbine impeller + breathing vectoring iris + floating plasma ring
-      const rotorGeo = trackGeo(createTurbineRotorGeometry(nozzleRadius * 0.72));
+      const rotorGeo = trackGeo(createTurbineRotorGeometry(nozzleRadius * 0.72, bladeCount));
       const rotorMesh = new THREE.Mesh(rotorGeo, brushedTitaniumMat);
       rotorMesh.position.set(tx, ty, tz - nozzleLen * 0.25);
       chassisGroup.add(rotorMesh);
 
-      const irisGeo = trackGeo(createVectorIrisGeometry(nozzleRadius * 0.94));
+      const irisGeo = trackGeo(createVectorIrisGeometry(nozzleRadius * 0.94, petalCount));
       const irisMesh = new THREE.Mesh(irisGeo, brushedTitaniumMat);
       irisMesh.position.set(tx, ty, tz - nozzleLen * 0.48);
       chassisGroup.add(irisMesh);
@@ -759,11 +989,36 @@ export function createHypercarMesh(
       plasmaRingMesh.position.set(tx, ty, baseRingZ);
       chassisGroup.add(plasmaRingMesh);
 
+      let secondaryRingMesh: THREE.Mesh | undefined;
+      let baseSecondaryRingZ: number | undefined;
+      let shockConeMesh: THREE.Mesh | undefined;
+      let baseConeZ: number | undefined;
+
+      if (isNextGenUltra) {
+        // Outer titanium cooling shroud fins merged into static nozzle + aft secondary plasma accelerator ring + Mach shock needle
+        const secRingGeo = trackGeo(new THREE.TorusGeometry(nozzleRadius * 0.72, 0.017, 8, 22));
+        secondaryRingMesh = new THREE.Mesh(secRingGeo, accentGlowMat);
+        baseSecondaryRingZ = tz - nozzleLen * 0.82;
+        secondaryRingMesh.position.set(tx, ty, baseSecondaryRingZ);
+        chassisGroup.add(secondaryRingMesh);
+
+        const coneGeo = trackGeo(new THREE.ConeGeometry(nozzleRadius * 0.2, nozzleLen * 0.62, 12));
+        coneGeo.rotateX(-Math.PI / 2);
+        shockConeMesh = new THREE.Mesh(coneGeo, brushedTitaniumMat);
+        baseConeZ = tz - nozzleLen * 0.46;
+        shockConeMesh.position.set(tx, ty, baseConeZ);
+        chassisGroup.add(shockConeMesh);
+      }
+
       animatedBoosters.push({
         rotor: rotorMesh,
         iris: irisMesh,
         plasmaRing: plasmaRingMesh,
+        secondaryRing: secondaryRingMesh,
+        shockCone: shockConeMesh,
         baseRingZ,
+        baseSecondaryRingZ,
+        baseConeZ,
         phase: animatedBoosters.length * 1.45,
         sign: tx < 0 ? -1 : 1,
       });
@@ -779,24 +1034,369 @@ export function createHypercarMesh(
   };
 
   if (chassisStyle === 'tempest') {
-    // =========================================================================
-    // TEMPEST-R: Twin-Prong Needle Spearhead + Razor Delta Wings + Dorsal Fin
-    // =========================================================================
-    const coreGeo = makeCenteredExtrude(
+    if (isNextGenUltra) {
+      // =======================================================================
+      // TEMPEST-R (NEXT-GEN ULTRA): Sculpted Obsidian Needle + Twin Copper Lances + Compound Cranked Delta
+      // =======================================================================
+      const coreLoft = createLoftedBodyGeometry(
+        [
+          { z: -2.62, topY: 0.24, shoulderY: 0.16, chineY: 0.02, lowerY: -0.1, keelY: -0.15, topW: 0.36, midW: 0.62, botW: 0.56 },
+          { z: -1.55, topY: 0.44, shoulderY: 0.31, chineY: 0.07, lowerY: -0.1, keelY: -0.15, topW: 0.4, midW: 0.66, botW: 0.58 },
+          { z: -0.45, topY: 0.46, shoulderY: 0.34, chineY: 0.08, lowerY: -0.1, keelY: -0.15, topW: 0.38, midW: 0.58, botW: 0.5 },
+          { z: 0.65, topY: 0.36, shoulderY: 0.27, chineY: 0.06, lowerY: -0.1, keelY: -0.15, topW: 0.36, midW: 0.56, botW: 0.46 },
+          { z: 1.55, topY: 0.22, shoulderY: 0.15, chineY: 0.04, lowerY: -0.09, keelY: -0.14, topW: 0.24, midW: 0.42, botW: 0.32 },
+          { z: 2.24, topY: 0.06, shoulderY: 0.03, chineY: -0.02, lowerY: -0.09, keelY: -0.13, topW: 0.06, midW: 0.16, botW: 0.12 },
+        ],
+        0.54
+      );
+      addPart('hull', coreLoft);
+      coreLoft.dispose();
+
+      // Ground-effect carbon venturi undertray + swept multi-plane nose splitter
+      const undertrayGeo = new THREE.BoxGeometry(1.48, 0.11, 4.42);
+      addPart('carbon', undertrayGeo, 0, -0.155, -0.32);
+      undertrayGeo.dispose();
+
+      [-1, 1].forEach((side) => {
+        const splitterWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.0, y: -0.13, zFront: 2.58, zBack: 1.4, thick: 0.05 },
+          { x: 0.44, y: -0.13, zFront: 2.54, zBack: 1.5, thick: 0.045 },
+          { x: 0.68, y: -0.09, zFront: 2.34, zBack: 1.72, thick: 0.038 },
+        ]);
+        addPart('carbon', splitterWing);
+        splitterWing.dispose();
+      });
+
+      // Sculpted center nose spine crest, pitot mast & twin-fang DRL headlights
+      const noseCrestLoft = createLoftedBodyGeometry(
+        [
+          { z: 0.85, topY: 0.36, shoulderY: 0.31, chineY: 0.26, lowerY: 0.22, keelY: 0.2, topW: 0.08, midW: 0.15, botW: 0.16 },
+          { z: 1.68, topY: 0.22, shoulderY: 0.18, chineY: 0.14, lowerY: 0.1, keelY: 0.08, topW: 0.05, midW: 0.11, botW: 0.12 },
+          { z: 2.26, topY: 0.08, shoulderY: 0.06, chineY: 0.03, lowerY: 0.0, keelY: -0.02, topW: 0.02, midW: 0.05, botW: 0.06 },
+        ],
+        0.5
+      );
+      addPart('secondary', noseCrestLoft);
+      noseCrestLoft.dispose();
+
+      const pitotGeo = new THREE.CylinderGeometry(0.014, 0.032, 0.48, 8);
+      pitotGeo.rotateX(Math.PI / 2);
+      addPart('titanium', pitotGeo, 0, 0.05, 2.38);
+      pitotGeo.dispose();
+
+      const drlFangGeo = new THREE.BoxGeometry(0.11, 0.04, 0.58);
+      [-0.36, 0.36].forEach((dx) => {
+        addPart('headlight', drlFangGeo, dx, 0.08, 1.78, 0.16, dx > 0 ? -0.22 : 0.22, dx > 0 ? -0.18 : 0.18);
+      });
+      drlFangGeo.dispose();
+
+      // Twin Lofted Copper-Bronze Protruding Spearhead Lances + Recessed Ram-Air Intakes
+      const intakeRecessGeo = new THREE.BoxGeometry(0.24, 0.16, 0.48);
+      const intakeVaneGeo = new THREE.BoxGeometry(0.21, 0.025, 0.28);
+      const prongCollarGeo = new THREE.TorusGeometry(0.12, 0.022, 6, 14);
+      const noseLouverGeo = new THREE.BoxGeometry(0.19, 0.03, 0.08);
+      [-1, 1].forEach((side) => {
+        const cx = side * 0.7;
+        const lanceLoft = createLoftedBodyGeometry(
+          [
+            { z: 0.1, centerX: cx, topY: 0.2, shoulderY: 0.15, chineY: 0.03, lowerY: -0.1, keelY: -0.14, topW: 0.13, midW: 0.23, botW: 0.18 },
+            { z: 1.05, centerX: cx, topY: 0.17, shoulderY: 0.12, chineY: 0.02, lowerY: -0.1, keelY: -0.14, topW: 0.12, midW: 0.22, botW: 0.17 },
+            { z: 2.15, centerX: cx, topY: 0.12, shoulderY: 0.08, chineY: 0.0, lowerY: -0.09, keelY: -0.12, topW: 0.09, midW: 0.17, botW: 0.12 },
+            { z: 2.86, centerX: cx, topY: 0.06, shoulderY: 0.03, chineY: -0.01, lowerY: -0.06, keelY: -0.08, topW: 0.04, midW: 0.09, botW: 0.06 },
+          ],
+          0.52
+        );
+        addPart('secondary', lanceLoft);
+        lanceLoft.dispose();
+
+        // Razor obsidian spearhead tip
+        const tipLoft = createLoftedBodyGeometry(
+          [
+            { z: 2.84, centerX: cx, topY: 0.065, shoulderY: 0.035, chineY: -0.01, lowerY: -0.06, keelY: -0.08, topW: 0.045, midW: 0.095, botW: 0.065 },
+            { z: 3.38, centerX: cx, topY: 0.015, shoulderY: 0.005, chineY: -0.01, lowerY: -0.025, keelY: -0.032, topW: 0.008, midW: 0.016, botW: 0.01 },
+          ],
+          0.45
+        );
+        addPart('hull', tipLoft);
+        tipLoft.dispose();
+
+        addPart('titanium', prongCollarGeo, cx, -0.01, 2.84);
+        addPart('carbon', intakeRecessGeo, side * 0.56, 0.02, 0.62);
+        addPart('titanium', intakeVaneGeo, side * 0.56, 0.02, 0.7);
+        [1.3, 1.44].forEach((lz) =>
+          addPart('titanium', noseLouverGeo, side * 0.4, 0.17, lz, -0.22, side * -0.18, 0)
+        );
+
+        // Swept amber-gold plasma spine along each protruding lance
+        const lanceRail = createTubeGeometry(
+          [
+            [cx, 0.18, 0.52],
+            [cx, 0.14, 1.65],
+            [cx, 0.08, 2.75],
+          ],
+          0.022,
+          12,
+          6
+        );
+        addPart('accentGlow', lanceRail);
+        lanceRail.dispose();
+      });
+      intakeRecessGeo.dispose();
+      intakeVaneGeo.dispose();
+      prongCollarGeo.dispose();
+      noseLouverGeo.dispose();
+
+      // Compound Cranked Razor Delta Wings (root -> crank -> tip with subtle anhedral droop) + Copper Root Fairings
+      const wingletGeo = makeCenteredExtrude(
+        [
+          [-2.3, -0.24],
+          [-1.56, -0.16],
+          [-1.82, 0.16],
+          [-2.24, 0.14],
+        ],
+        0.055,
+        0.015,
+        0.012,
+        1
+      );
+      const wingFenceGeo = new THREE.BoxGeometry(0.04, 0.14, 0.72);
+      [-1, 1].forEach((side) => {
+        const deltaCranked = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.48, y: 0.07, zFront: -0.04, zBack: -2.14, thick: 0.15 },
+          { x: 1.24, y: 0.09, zFront: -0.84, zBack: -2.18, thick: 0.1 },
+          { x: 2.02, y: -0.02, zFront: -1.52, zBack: -2.32, thick: 0.05 },
+        ]);
+        addPart('hull', deltaCranked);
+        deltaCranked.dispose();
+
+        const rootFairing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.48, y: 0.11, zFront: -0.12, zBack: -1.96, thick: 0.11 },
+          { x: 0.88, y: 0.11, zFront: -0.62, zBack: -2.02, thick: 0.075 },
+        ]);
+        addPart('secondary', rootFairing);
+        rootFairing.dispose();
+
+        const wingFlap = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.72, y: 0.05, zFront: -2.04, zBack: -2.26, thick: 0.042 },
+          { x: 1.88, y: 0.0, zFront: -2.16, zBack: -2.36, thick: 0.034 },
+        ]);
+        addPart('carbon', wingFlap);
+        wingFlap.dispose();
+
+        // Swept compound leading-edge amber plasma rail
+        const leadRail = createTubeGeometry(
+          [
+            [side * 0.52, 0.08, -0.06],
+            [side * 1.24, 0.095, -0.82],
+            [side * 1.98, -0.01, -1.5],
+          ],
+          0.024,
+          12,
+          6
+        );
+        addPart('accentGlow', leadRail);
+        leadRail.dispose();
+
+        addPart('carbon', wingFenceGeo, side * 1.24, 0.14, -1.36, 0, side * -0.12, 0);
+        addPart('carbon', wingletGeo, side * 2.02, -0.02, 0, 0, 0, side * 0.22);
+      });
+      wingletGeo.dispose();
+      wingFenceGeo.dispose();
+
+      // Low-Drag Sculpted Teardrop Canopy + Tube Halo Arch + Rich Cockpit Interior
+      const tubGeo = new THREE.BoxGeometry(0.68, 0.16, 1.48);
+      addPart('cockpitInterior', tubGeo, 0, 0.34, 0.05);
+      tubGeo.dispose();
+      addUltraCockpitInterior(0.32, 0.05, 0.94, true);
+
+      const canopyLoft = createLoftedBodyGeometry(
+        [
+          { z: -0.78, topY: 0.56, shoulderY: 0.5, chineY: 0.42, lowerY: 0.36, keelY: 0.33, topW: 0.14, midW: 0.3, botW: 0.34 },
+          { z: -0.15, topY: 0.68, shoulderY: 0.62, chineY: 0.49, lowerY: 0.39, keelY: 0.35, topW: 0.19, midW: 0.38, botW: 0.41 },
+          { z: 0.48, topY: 0.62, shoulderY: 0.56, chineY: 0.45, lowerY: 0.37, keelY: 0.34, topW: 0.17, midW: 0.35, botW: 0.38 },
+          { z: 1.04, topY: 0.44, shoulderY: 0.4, chineY: 0.35, lowerY: 0.31, keelY: 0.29, topW: 0.09, midW: 0.2, botW: 0.24 },
+        ],
+        0.78
+      );
+      addPart('canopy', canopyLoft);
+      canopyLoft.dispose();
+
+      // Curved titanium canopy frame halo & center spine strut
+      const centerBow = createTubeGeometry(
+        [
+          [0, 0.42, 1.06],
+          [0, 0.64, 0.45],
+          [0, 0.69, -0.25],
+          [0, 0.55, -0.82],
+        ],
+        0.022,
+        14,
+        6
+      );
+      addPart('titanium', centerBow);
+      centerBow.dispose();
+
+      [-1, 1].forEach((side) => {
+        const sideBow = createTubeGeometry(
+          [
+            [side * 0.24, 0.36, 0.92],
+            [side * 0.37, 0.52, 0.28],
+            [side * 0.34, 0.5, -0.58],
+          ],
+          0.02,
+          12,
+          6
+        );
+        addPart('titanium', sideBow);
+        sideBow.dispose();
+      });
+
+      // Swept Dorsal Mach Shark-Fin + Twin Curved Titanium Turbocharger Plenum Tubes + Cooling Louvers
+      const finGeo = makeCenteredExtrude(
+        [
+          [-2.46, 0.26],
+          [-0.48, 0.36],
+          [-1.84, 1.0],
+          [-2.54, 0.92],
+        ],
+        0.075,
+        0.025,
+        0.02,
+        2
+      );
+      addPart('secondary', finGeo);
+      finGeo.dispose();
+
+      const finCarbonEdge = makeCenteredExtrude(
+        [
+          [-2.56, 0.28],
+          [-2.38, 0.28],
+          [-2.46, 0.93],
+          [-2.62, 0.91],
+        ],
+        0.048,
+        0.014,
+        0.014,
+        1
+      );
+      addPart('carbon', finCarbonEdge);
+      finCarbonEdge.dispose();
+
+      const dorsalGlowCurve = createTubeGeometry(
+        [
+          [0, 0.46, -0.52],
+          [0, 0.78, -1.25],
+          [0, 1.0, -1.84],
+        ],
+        0.024,
+        12,
+        6
+      );
+      addPart('accentGlow', dorsalGlowCurve);
+      dorsalGlowCurve.dispose();
+
+      const turboScoopGeo = new THREE.BoxGeometry(0.32, 0.16, 0.56);
+      addPart('carbon', turboScoopGeo, 0, 0.54, -0.7);
+      turboScoopGeo.dispose();
+
+      const gillRibGeo = new THREE.BoxGeometry(0.04, 0.11, 0.16);
+      [-1, 1].forEach((side) => {
+        const pipeGeo = createTubeGeometry(
+          [
+            [side * 0.14, 0.5, -0.95],
+            [side * 0.26, 0.4, -1.55],
+            [side * 0.4, 0.18, -2.36],
+          ],
+          0.056,
+          14,
+          8
+        );
+        addPart('titanium', pipeGeo);
+        pipeGeo.dispose();
+
+        [-1.32, -1.56, -1.8, -2.04].forEach((gz) =>
+          addPart('titanium', gillRibGeo, side * 0.1, 0.46, gz, 0.2, 0, side * -0.28)
+        );
+      });
+      gillRibGeo.dispose();
+
+      // Active Animated Rear Aero Spoiler Flaps flanking dorsal fin
+      const aeroFlapGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.032, 0.24));
+      [-1, 1].forEach((side, idx) => {
+        const flap = new THREE.Mesh(aeroFlapGeo, carbonMat);
+        flap.position.set(side * 0.46, 0.34, -2.42);
+        flap.rotation.set(0.24, 0, side * 0.06);
+        chassisGroup.add(flap);
+        animatedAeroFlaps.push({
+          mesh: flap,
+          baseRotX: 0.24,
+          cruiseTilt: -0.06,
+          boostTilt: -0.26,
+          phase: idx * 0.7,
+        });
+      });
+
+      // 4 Repulsor Turbine Pods + Titanium Suspension Wishbones
       [
-        [-2.58, -0.14],
-        [1.35, -0.14],
-        [2.05, 0.03],
-        [1.1, 0.31],
-        [-0.35, 0.45],
-        [-1.35, 0.44],
-        [-2.58, 0.22],
-      ],
-      1.02,
-      0.11,
-      0.08,
-      3
-    );
+        [-0.86, 1.45, -0.42],
+        [0.86, 1.45, 0.42],
+        [-1.36, -1.45, -0.52],
+        [1.36, -1.45, 0.52],
+      ].forEach(([px, pz, edgeX]) => {
+        addTurbinePod(px, pz, -0.16, 1.02);
+        addUltraPodStruts(px, pz, -0.16, edgeX, -0.1);
+      });
+
+      // Heavy 6-Fin Rear Diffuser + Tri-Segment Taillights + Twin Mega-Afterburners
+      const diffuserDeckGeo = new THREE.BoxGeometry(1.56, 0.08, 0.54);
+      addPart('carbon', diffuserDeckGeo, 0, -0.13, -2.5, 0.16, 0, 0);
+      diffuserDeckGeo.dispose();
+      const strakeGeo = new THREE.BoxGeometry(0.04, 0.18, 0.48);
+      [-0.58, -0.2, 0.2, 0.58].forEach((sx) => addPart('carbon', strakeGeo, sx, -0.09, -2.54));
+      [-0.38, 0.38].forEach((sx) => addPart('titanium', strakeGeo, sx, -0.09, -2.54));
+      strakeGeo.dispose();
+
+      const rearCowlGeo = new THREE.BoxGeometry(1.42, 0.085, 0.4);
+      addPart('carbon', rearCowlGeo, 0, 0.29, -2.44, -0.12, 0, 0);
+      rearCowlGeo.dispose();
+
+      const tailBarCenter = new THREE.BoxGeometry(0.36, 0.075, 0.08);
+      const tailBladeGeo = new THREE.BoxGeometry(0.6, 0.07, 0.08);
+      const centerBrakeGeo = new THREE.BoxGeometry(0.14, 0.12, 0.07);
+      addPart('tailLight', tailBarCenter, 0, 0.22, -2.65);
+      addPart('tailLight', centerBrakeGeo, 0, 0.03, -2.64);
+      [-0.56, 0.56].forEach((tx) => addPart('tailLight', tailBladeGeo, tx, 0.24, -2.64, 0, 0, tx > 0 ? 0.1 : -0.1));
+      tailBarCenter.dispose();
+      tailBladeGeo.dispose();
+      centerBrakeGeo.dispose();
+
+      const flameGeo = trackGeo(new THREE.ConeGeometry(0.25, 1.62, 16));
+      flameGeo.rotateX(-Math.PI / 2);
+      flameGeo.translate(0, 0, -0.81);
+      const coreFlameGeo = trackGeo(new THREE.ConeGeometry(0.22, 1.54, 12));
+      coreFlameGeo.rotateX(-Math.PI / 2);
+      coreFlameGeo.translate(0, 0, -0.77);
+
+      [-0.46, 0.46].forEach((tx) => addAfterburner(tx, 0.06, -2.6, 0.31, 0.5, 0.25, 1.62, flameGeo, coreFlameGeo));
+    } else {
+      // =========================================================================
+      // TEMPEST-R (STANDARD / GHOST): Twin-Prong Needle Spearhead + Razor Delta Wings + Dorsal Fin
+      // =========================================================================
+      const coreGeo = makeCenteredExtrude(
+        [
+          [-2.58, -0.14],
+          [1.35, -0.14],
+          [2.05, 0.03],
+          [1.1, 0.31],
+          [-0.35, 0.45],
+          [-1.35, 0.44],
+          [-2.58, 0.22],
+        ],
+        1.02,
+        0.11,
+        0.08,
+        3
+      );
     addPart('hull', coreGeo, 0, 0, 0);
     coreGeo.dispose();
 
@@ -1012,7 +1612,7 @@ export function createHypercarMesh(
 
     [-0.46, 0.46].forEach((tx) => addAfterburner(tx, 0.06, -2.58, 0.3, 0.48, 0.24, 1.55, flameGeo, coreFlameGeo));
 
-    if (isUltraPlayer) {
+    if (isLegacyUltra) {
       addUltraCockpitInterior(0.32, 0.05, 0.92);
       [
         [-0.86, 1.45, -0.42],
@@ -1080,24 +1680,380 @@ export function createHypercarMesh(
       addPart('tailLight', centerBrakeGeo, 0, 0.03, -2.62);
       centerBrakeGeo.dispose();
     }
+    }
   } else if (chassisStyle === 'phantom') {
-    // =========================================================================
-    // PHANTOM-V: Stealth Forward-Swept Fighter + Sensor Pod + Triple Vectoring
-    // =========================================================================
-    const hullGeo = makeCenteredExtrude(
+    if (isNextGenUltra) {
+      // =======================================================================
+      // PHANTOM-V (NEXT-GEN ULTRA): Crimson x Pearl White x Ice Cyan Stealth Forward-Swept Flagship
+      // =======================================================================
+      const hullLoft = createLoftedBodyGeometry(
+        [
+          { z: -2.24, topY: 0.29, shoulderY: 0.22, chineY: 0.06, lowerY: -0.09, keelY: -0.14, topW: 0.44, midW: 0.72, botW: 0.64 },
+          { z: -1.15, topY: 0.45, shoulderY: 0.36, chineY: 0.09, lowerY: -0.1, keelY: -0.14, topW: 0.42, midW: 0.66, botW: 0.56 },
+          { z: -0.35, topY: 0.48, shoulderY: 0.38, chineY: 0.1, lowerY: -0.1, keelY: -0.14, topW: 0.42, midW: 0.62, botW: 0.54 },
+          { z: 0.65, topY: 0.39, shoulderY: 0.31, chineY: 0.08, lowerY: -0.1, keelY: -0.14, topW: 0.4, midW: 0.68, botW: 0.56 },
+          { z: 1.55, topY: 0.28, shoulderY: 0.2, chineY: 0.06, lowerY: -0.09, keelY: -0.13, topW: 0.26, midW: 0.48, botW: 0.38 },
+          { z: 2.38, topY: 0.08, shoulderY: 0.04, chineY: 0.0, lowerY: -0.07, keelY: -0.11, topW: 0.06, midW: 0.18, botW: 0.14 },
+        ],
+        0.54
+      );
+      addPart('hull', hullLoft);
+      hullLoft.dispose();
+
+      // Ground-effect carbon floor + swept forward splitter wings + chin sensor pod
+      const undertrayGeo = new THREE.BoxGeometry(1.66, 0.11, 3.9);
+      addPart('carbon', undertrayGeo, 0, -0.15, -0.15);
+      undertrayGeo.dispose();
+
+      const chinSensorGeo = new THREE.BoxGeometry(0.28, 0.06, 0.4);
+      addPart('titanium', chinSensorGeo, 0, -0.11, 2.04);
+      chinSensorGeo.dispose();
+
+      const frontCanardFlick = new THREE.BoxGeometry(0.28, 0.032, 0.34);
+      const noseDrlGeo = new THREE.BoxGeometry(0.38, 0.042, 0.14);
+      [-1, 1].forEach((side) => {
+        const chinWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.0, y: -0.13, zFront: 2.46, zBack: 1.28, thick: 0.05 },
+          { x: 0.5, y: -0.12, zFront: 2.32, zBack: 1.44, thick: 0.044 },
+          { x: 0.82, y: -0.06, zFront: 2.06, zBack: 1.58, thick: 0.036 },
+        ]);
+        addPart('carbon', chinWing);
+        chinWing.dispose();
+
+        addPart('titanium', frontCanardFlick, side * 0.72, -0.02, 1.9, 0.08, side * -0.35, 0);
+        addPart('headlight', noseDrlGeo, side * 0.45, 0.1, 2.04, 0.14, side * -0.34, side * -0.12);
+      });
+      frontCanardFlick.dispose();
+      noseDrlGeo.dispose();
+
+      const noseCoreSlit = new THREE.BoxGeometry(0.38, 0.038, 0.08);
+      addPart('accentGlow', noseCoreSlit, 0, 0.02, 2.34);
+      noseCoreSlit.dispose();
+
+      // Pearl-White Sculpted Shoulder Intake Nacelles + Recessed Throats + Cyan Cooling Slits
+      const intakeThroatGeo = new THREE.BoxGeometry(0.28, 0.16, 0.42);
+      const intakeSplitterGeo = new THREE.BoxGeometry(0.24, 0.025, 0.3);
+      const shoulderLouverGeo = new THREE.BoxGeometry(0.22, 0.03, 0.075);
+      const sideVentSlit = new THREE.BoxGeometry(0.055, 0.035, 0.22);
+      [-1, 1].forEach((side) => {
+        const cx = side * 0.78;
+        const nacelleLoft = createLoftedBodyGeometry(
+          [
+            { z: -1.65, centerX: cx, topY: 0.33, shoulderY: 0.28, chineY: 0.18, lowerY: 0.08, keelY: 0.05, topW: 0.1, midW: 0.18, botW: 0.14 },
+            { z: -0.35, centerX: cx, topY: 0.36, shoulderY: 0.3, chineY: 0.2, lowerY: 0.08, keelY: 0.06, topW: 0.13, midW: 0.21, botW: 0.17 },
+            { z: 0.85, centerX: cx, topY: 0.33, shoulderY: 0.27, chineY: 0.18, lowerY: 0.08, keelY: 0.06, topW: 0.12, midW: 0.2, botW: 0.16 },
+            { z: 1.24, centerX: cx, topY: 0.24, shoulderY: 0.2, chineY: 0.14, lowerY: 0.09, keelY: 0.07, topW: 0.08, midW: 0.14, botW: 0.11 },
+          ],
+          0.54
+        );
+        addPart('secondary', nacelleLoft);
+        nacelleLoft.dispose();
+
+        addPart('carbon', intakeThroatGeo, cx, 0.2, 1.08);
+        addPart('titanium', intakeSplitterGeo, cx, 0.2, 1.12);
+        [0.64, 0.78].forEach((lz) =>
+          addPart('titanium', shoulderLouverGeo, cx, 0.32, lz, -0.18, 0, 0)
+        );
+        [0.14, 0.42].forEach((vz) =>
+          addPart('accentGlow', sideVentSlit, side * 0.99, 0.16, vz, 0.18, 0, 0)
+        );
+
+        const coolingRail = createTubeGeometry(
+          [
+            [side * 0.97, 0.21, 0.48],
+            [side * 0.98, 0.21, -0.25],
+            [side * 0.95, 0.2, -1.05],
+          ],
+          0.02,
+          10,
+          6
+        );
+        addPart('accentGlow', coolingRail);
+        coolingRail.dispose();
+      });
+      intakeThroatGeo.dispose();
+      intakeSplitterGeo.dispose();
+      shoulderLouverGeo.dispose();
+      sideVentSlit.dispose();
+
+      // Sculpted Stealth Canopy + Tube Halo Arch + Rich Cockpit Interior
+      const tubGeo = new THREE.BoxGeometry(0.76, 0.16, 1.52);
+      addPart('cockpitInterior', tubGeo, 0, 0.36, 0.12);
+      tubGeo.dispose();
+      addUltraCockpitInterior(0.34, 0.12, 1.0, true);
+
+      const canopyLoft = createLoftedBodyGeometry(
+        [
+          { z: -0.78, topY: 0.62, shoulderY: 0.56, chineY: 0.46, lowerY: 0.38, keelY: 0.34, topW: 0.16, midW: 0.34, botW: 0.38 },
+          { z: -0.12, topY: 0.7, shoulderY: 0.63, chineY: 0.5, lowerY: 0.4, keelY: 0.36, topW: 0.2, midW: 0.4, botW: 0.43 },
+          { z: 0.52, topY: 0.64, shoulderY: 0.57, chineY: 0.46, lowerY: 0.38, keelY: 0.35, topW: 0.18, midW: 0.37, botW: 0.4 },
+          { z: 1.12, topY: 0.42, shoulderY: 0.38, chineY: 0.34, lowerY: 0.31, keelY: 0.29, topW: 0.08, midW: 0.21, botW: 0.25 },
+        ],
+        0.8
+      );
+      addPart('canopy', canopyLoft);
+      canopyLoft.dispose();
+
+      // Pearl-White Center Canopy Spine + Titanium A-pillar Halo Tubes
+      const canopySpine = createTubeGeometry(
+        [
+          [0, 0.43, 1.1],
+          [0, 0.66, 0.48],
+          [0, 0.72, -0.25],
+          [0, 0.62, -0.82],
+        ],
+        0.036,
+        14,
+        6
+      );
+      addPart('secondary', canopySpine);
+      canopySpine.dispose();
+
+      [-1, 1].forEach((side) => {
+        const aPillarTube = createTubeGeometry(
+          [
+            [side * 0.24, 0.37, 0.98],
+            [side * 0.39, 0.54, 0.36],
+            [side * 0.36, 0.52, -0.58],
+          ],
+          0.022,
+          12,
+          6
+        );
+        addPart('titanium', aPillarTube);
+        aPillarTube.dispose();
+      });
+
+      // Multi-Tiered Dorsal Tactical Sensor & Launcher Module
+      const podBaseGeo = makeCenteredExtrude(
+        [
+          [-1.68, 0.44],
+          [-0.54, 0.46],
+          [-0.72, 0.69],
+          [-1.54, 0.69],
+        ],
+        0.58,
+        0.04,
+        0.03,
+        2
+      );
+      addPart('carbon', podBaseGeo);
+      podBaseGeo.dispose();
+
+      const turretCheekGeo = new THREE.BoxGeometry(0.14, 0.18, 0.78);
+      [-0.27, 0.27].forEach((tx) => addPart('titanium', turretCheekGeo, tx, 0.61, -0.82));
+      turretCheekGeo.dispose();
+
+      const visorBarGeo = new THREE.BoxGeometry(0.38, 0.032, 0.07);
+      addPart('accentGlow', visorBarGeo, 0, 0.7, -0.62);
+      visorBarGeo.dispose();
+
+      const sensorRingGeo = new THREE.TorusGeometry(0.17, 0.038, 10, 20);
+      addPart('accentGlow', sensorRingGeo, 0, 0.66, -0.58);
+      sensorRingGeo.dispose();
+      const sensorOpticGeo = new THREE.CylinderGeometry(0.1, 0.11, 0.06, 16);
+      sensorOpticGeo.rotateX(Math.PI / 2);
+      addPart('headlight', sensorOpticGeo, 0, 0.66, -0.59);
+      sensorOpticGeo.dispose();
+
+      const microFinGeo = new THREE.BoxGeometry(0.04, 0.18, 0.46);
+      [-0.24, 0.24].forEach((mx) => addPart('titanium', microFinGeo, mx, 0.72, -1.16, 0, 0, mx > 0 ? -0.25 : 0.25));
+      microFinGeo.dispose();
+
+      const deckLouverGeo = new THREE.BoxGeometry(0.56, 0.032, 0.08);
+      [-1.34, -1.5, -1.66, -1.82].forEach((lz) =>
+        addPart('titanium', deckLouverGeo, 0, 0.42, lz, 0.16, 0, 0)
+      );
+      deckLouverGeo.dispose();
+
+      // Forward-Swept Cranked Gull Stealth Wings + Lofted Crimson ECM Wingtip Pods
+      const rootStrakeGeo = new THREE.BoxGeometry(0.05, 0.13, 0.56);
+      const tipFinGeo = new THREE.BoxGeometry(0.045, 0.26, 0.6);
+      const tipNeedleGeo = new THREE.CylinderGeometry(0.012, 0.026, 0.42, 8);
+      tipNeedleGeo.rotateX(Math.PI / 2);
+      const tipPodRingGeo = new THREE.TorusGeometry(0.118, 0.024, 8, 18);
+
+      [-1, 1].forEach((side) => {
+        const crankedForwardWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.68, y: 0.09, zFront: 0.24, zBack: -0.66, thick: 0.13 },
+          { x: 1.32, y: 0.2, zFront: 0.62, zBack: -0.22, thick: 0.095 },
+          { x: 1.9, y: 0.13, zFront: 0.92, zBack: 0.12, thick: 0.06 },
+        ]);
+        addPart('secondary', crankedForwardWing);
+        crankedForwardWing.dispose();
+
+        const wingFlap = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.82, y: 0.08, zFront: -0.58, zBack: -0.78, thick: 0.04 },
+          { x: 1.78, y: 0.13, zFront: 0.08, zBack: -0.1, thick: 0.032 },
+        ]);
+        addPart('carbon', wingFlap);
+        wingFlap.dispose();
+
+        // Ice-cyan leading-edge energy tube following cranked wing sweep
+        const leadRail = createTubeGeometry(
+          [
+            [side * 0.72, 0.1, 0.24],
+            [side * 1.32, 0.21, 0.62],
+            [side * 1.88, 0.14, 0.9],
+          ],
+          0.022,
+          12,
+          6
+        );
+        addPart('accentGlow', leadRail);
+        leadRail.dispose();
+
+        // Lofted crimson wingtip ECM torpedo pod
+        const px = side * 1.92;
+        const tipPodLoft = createLoftedBodyGeometry(
+          [
+            { z: -0.26, centerX: px, topY: 0.2, shoulderY: 0.17, chineY: 0.13, lowerY: 0.09, keelY: 0.06, topW: 0.04, midW: 0.075, botW: 0.05 },
+            { z: 0.24, centerX: px, topY: 0.25, shoulderY: 0.22, chineY: 0.14, lowerY: 0.06, keelY: 0.03, topW: 0.065, midW: 0.115, botW: 0.075 },
+            { z: 0.9, centerX: px, topY: 0.25, shoulderY: 0.22, chineY: 0.14, lowerY: 0.06, keelY: 0.03, topW: 0.065, midW: 0.115, botW: 0.075 },
+            { z: 1.34, centerX: px, topY: 0.17, shoulderY: 0.15, chineY: 0.14, lowerY: 0.12, keelY: 0.11, topW: 0.02, midW: 0.035, botW: 0.025 },
+          ],
+          0.55
+        );
+        addPart('hull', tipPodLoft);
+        tipPodLoft.dispose();
+
+        addPart('accentGlow', tipPodRingGeo, px, 0.14, 1.06);
+        addPart('carbon', tipFinGeo, side * 1.98, 0.25, 0.28, -0.15, 0, side * -0.28);
+        addPart('carbon', rootStrakeGeo, side * 0.9, 0.14, 0.12, 0, side * 0.45, 0);
+        addPart('titanium', tipNeedleGeo, px, 0.14, 1.5);
+      });
+      rootStrakeGeo.dispose();
+      tipFinGeo.dispose();
+      tipNeedleGeo.dispose();
+      tipPodRingGeo.dispose();
+
+      // Swept Canted V-Tail Twin Stabilizers + Cryogenic Manifold Tubes + Active Rear Airbrake Flaps
+      const vTailBodyGeo = makeCenteredExtrude(
+        [
+          [-2.24, 0.0],
+          [-1.36, 0.0],
+          [-1.94, 0.8],
+          [-2.36, 0.76],
+        ],
+        0.085,
+        0.02,
+        0.02,
+        2
+      );
+      const vTailOuterFairing = makeCenteredExtrude(
+        [
+          [-2.06, 0.06],
+          [-1.48, 0.06],
+          [-1.88, 0.56],
+          [-2.2, 0.54],
+        ],
+        0.095,
+        0.015,
+        0.015,
+        1
+      );
+      const vTailTrimGeo = new THREE.BoxGeometry(0.04, 0.68, 0.06);
+      [-1, 1].forEach((side) => {
+        addPart('hull', vTailBodyGeo, side * 0.72, 0.24, 0, 0, 0, side * -0.46);
+        addPart('secondary', vTailOuterFairing, side * 0.72, 0.24, 0, 0, 0, side * -0.46);
+        addPart('accentGlow', vTailTrimGeo, side * 0.9, 0.59, -1.78, -0.48, 0, side * -0.46);
+
+        const cryoTube = createTubeGeometry(
+          [
+            [side * 0.22, 0.52, -1.05],
+            [side * 0.36, 0.38, -1.62],
+            [side * 0.5, 0.14, -2.06],
+          ],
+          0.046,
+          12,
+          8
+        );
+        addPart('titanium', cryoTube);
+        cryoTube.dispose();
+      });
+      vTailBodyGeo.dispose();
+      vTailOuterFairing.dispose();
+      vTailTrimGeo.dispose();
+
+      // Active Rear Aero Split Flaps (micro-trim at idle, tuck sleekly on boost)
+      const activeFlapGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.032, 0.22));
+      [-1, 1].forEach((side, idx) => {
+        const flap = new THREE.Mesh(activeFlapGeo, secondaryMat);
+        flap.position.set(side * 0.36, 0.38, -2.14);
+        flap.rotation.set(0.22, 0, side * 0.08);
+        chassisGroup.add(flap);
+        animatedAeroFlaps.push({
+          mesh: flap,
+          baseRotX: 0.22,
+          cruiseTilt: -0.05,
+          boostTilt: -0.22,
+          phase: idx * 0.85,
+        });
+      });
+
+      // 4 Repulsor Turbine Pods + Titanium Suspension Wishbones
       [
-        [-2.14, -0.14],
-        [1.45, -0.14],
-        [2.26, 0.06],
-        [1.22, 0.34],
-        [-0.32, 0.48],
-        [-2.14, 0.28],
-      ],
-      1.32,
-      0.12,
-      0.08,
-      3
-    );
+        [-1.38, 0.75, -0.66],
+        [1.38, 0.75, 0.66],
+        [-1.08, -1.4, -0.62],
+        [1.08, -1.4, 0.62],
+      ].forEach(([px, pz, edgeX]) => {
+        addTurbinePod(px, pz, -0.16, 1.0);
+        addUltraPodStruts(px, pz, -0.16, edgeX, -0.1);
+      });
+
+      // Carbon Rear Diffuser + Heat-Shield Bridge + Segmented Taillights + Triple-Nozzle Vectoring Array
+      const diffuserPlateGeo = new THREE.BoxGeometry(1.52, 0.08, 0.48);
+      addPart('carbon', diffuserPlateGeo, 0, -0.13, -2.08, 0.16, 0, 0);
+      diffuserPlateGeo.dispose();
+      const diffStrakeGeo = new THREE.BoxGeometry(0.04, 0.17, 0.44);
+      [-0.5, -0.18, 0.18, 0.5].forEach((sx) => addPart('carbon', diffStrakeGeo, sx, -0.09, -2.12));
+      [-0.72, 0.72].forEach((sx) => addPart('titanium', diffStrakeGeo, sx, -0.09, -2.12));
+      diffStrakeGeo.dispose();
+
+      const heatBridgeGeo = new THREE.BoxGeometry(1.26, 0.08, 0.34);
+      addPart('titanium', heatBridgeGeo, 0, 0.32, -2.08);
+      heatBridgeGeo.dispose();
+
+      const tailBarGeo = new THREE.BoxGeometry(0.56, 0.065, 0.075);
+      [-0.48, 0.48].forEach((tx) => addPart('tailLight', tailBarGeo, tx, 0.26, -2.21, 0, 0, tx > 0 ? -0.08 : 0.08));
+      tailBarGeo.dispose();
+      const tailFangGeo = new THREE.BoxGeometry(0.06, 0.2, 0.075);
+      [-0.72, 0.72].forEach((tx) => addPart('tailLight', tailFangGeo, tx, 0.14, -2.2));
+      tailFangGeo.dispose();
+      const centerBeaconGeo = new THREE.BoxGeometry(0.14, 0.08, 0.08);
+      addPart('tailLight', centerBeaconGeo, 0, 0.29, -2.22);
+      centerBeaconGeo.dispose();
+
+      const flameGeo = trackGeo(new THREE.ConeGeometry(0.155, 1.2, 14));
+      flameGeo.rotateX(-Math.PI / 2);
+      flameGeo.translate(0, 0, -0.6);
+      const coreFlameGeo = trackGeo(new THREE.ConeGeometry(0.14, 1.14, 10));
+      coreFlameGeo.rotateX(-Math.PI / 2);
+      coreFlameGeo.translate(0, 0, -0.57);
+
+      [-0.5, 0, 0.5].forEach((tx, idx) => {
+        const ty = idx === 1 ? 0.15 : 0.04;
+        addAfterburner(tx, ty, -2.2, 0.195, 0.38, 0.155, 1.2, flameGeo, coreFlameGeo);
+      });
+    } else {
+      // =========================================================================
+      // PHANTOM-V (STANDARD / GHOST): Stealth Forward-Swept Fighter + Sensor Pod + Triple Vectoring
+      // =========================================================================
+      const hullGeo = makeCenteredExtrude(
+        [
+          [-2.14, -0.14],
+          [1.45, -0.14],
+          [2.26, 0.06],
+          [1.22, 0.34],
+          [-0.32, 0.48],
+          [-2.14, 0.28],
+        ],
+        1.32,
+        0.12,
+        0.08,
+        3
+      );
     addPart('hull', hullGeo);
     hullGeo.dispose();
 
@@ -1327,7 +2283,7 @@ export function createHypercarMesh(
       addAfterburner(tx, ty, -2.18, 0.19, 0.36, 0.15, 1.15, flameGeo, coreFlameGeo);
     });
 
-    if (isUltraPlayer) {
+    if (isLegacyUltra) {
       addUltraCockpitInterior(0.34, 0.12, 1.0);
       [
         [-1.38, 0.75, -0.66],
@@ -1400,25 +2356,378 @@ export function createHypercarMesh(
       [-0.72, 0.72].forEach((sx) => addPart('titanium', outerDiffFinGeo, sx, -0.09, -2.1));
       outerDiffFinGeo.dispose();
     }
+    }
   } else if (chassisStyle === 'valkyrie') {
-    // =========================================================================
-    // VALKYRIE-X: Pearl Titanium + Deep Cobalt GT Flagship Wedge + Swan-Neck Wing
-    // =========================================================================
-    const hullGeo = makeCenteredExtrude(
+    if (isNextGenUltra) {
+      // =======================================================================
+      // VALKYRIE-X (NEXT-GEN ULTRA): Pearl Titanium x Deep Cobalt Vision-GT Prototype + Active Swan-Neck GT Wing
+      // =======================================================================
+      const centerHullLoft = createLoftedBodyGeometry(
+        [
+          { z: -2.4, topY: 0.26, shoulderY: 0.18, chineY: 0.03, lowerY: -0.1, keelY: -0.15, topW: 0.42, midW: 0.72, botW: 0.64 },
+          { z: -1.18, topY: 0.45, shoulderY: 0.34, chineY: 0.08, lowerY: -0.1, keelY: -0.15, topW: 0.44, midW: 0.74, botW: 0.64 },
+          { z: 0.18, topY: 0.42, shoulderY: 0.33, chineY: 0.08, lowerY: -0.1, keelY: -0.15, topW: 0.44, midW: 0.72, botW: 0.62 },
+          { z: 1.38, topY: 0.27, shoulderY: 0.2, chineY: 0.05, lowerY: -0.09, keelY: -0.14, topW: 0.28, midW: 0.5, botW: 0.4 },
+          { z: 2.15, topY: 0.16, shoulderY: 0.11, chineY: 0.02, lowerY: -0.08, keelY: -0.13, topW: 0.18, midW: 0.34, botW: 0.28 },
+          { z: 2.68, topY: 0.05, shoulderY: 0.02, chineY: -0.02, lowerY: -0.07, keelY: -0.1, topW: 0.06, midW: 0.14, botW: 0.1 },
+        ],
+        0.54
+      );
+      addPart('hull', centerHullLoft);
+      centerHullLoft.dispose();
+
+      // Sculpted Front Wheel-Arch Aero Fenders (leaving deep Vision-GT nose venturi channels!)
+      const noseDuctGeo = new THREE.BoxGeometry(0.32, 0.1, 0.38);
+      const drlBladeGeo = new THREE.BoxGeometry(0.4, 0.038, 0.12);
+      const fenderGillGeo = new THREE.BoxGeometry(0.22, 0.03, 0.075);
+      [-1, 1].forEach((side) => {
+        const fx = side * 0.74;
+        const fenderLoft = createLoftedBodyGeometry(
+          [
+            { z: 0.45, centerX: fx, topY: 0.26, shoulderY: 0.22, chineY: 0.09, lowerY: -0.06, keelY: -0.11, topW: 0.12, midW: 0.22, botW: 0.18 },
+            { z: 1.35, centerX: fx, topY: 0.25, shoulderY: 0.2, chineY: 0.08, lowerY: -0.06, keelY: -0.11, topW: 0.12, midW: 0.22, botW: 0.18 },
+            { z: 2.15, centerX: fx, topY: 0.15, shoulderY: 0.11, chineY: 0.03, lowerY: -0.07, keelY: -0.11, topW: 0.09, midW: 0.18, botW: 0.15 },
+            { z: 2.52, centerX: fx * 0.94, topY: 0.05, shoulderY: 0.02, chineY: -0.02, lowerY: -0.07, keelY: -0.1, topW: 0.03, midW: 0.08, botW: 0.07 },
+          ],
+          0.54
+        );
+        addPart('hull', fenderLoft);
+        fenderLoft.dispose();
+
+        addPart('carbon', noseDuctGeo, side * 0.5, 0.03, 2.3);
+        addPart('headlight', drlBladeGeo, side * 0.62, 0.12, 2.2, 0.16, side * -0.32, side * -0.1);
+        [0.64, 0.78, 0.92].forEach((lz) =>
+          addPart('titanium', fenderGillGeo, side * 0.76, 0.25, lz, -0.12, 0, 0)
+        );
+      });
+      noseDuctGeo.dispose();
+      drlBladeGeo.dispose();
+      fenderGillGeo.dispose();
+
+      // Carbon Venturi Floor, Swept Multi-Plane Front Splitter + Titanium Turnbuckle Tie-Rods + Hood NACA Duct
+      const undertrayGeo = new THREE.BoxGeometry(1.96, 0.11, 4.5);
+      addPart('carbon', undertrayGeo, 0, -0.155, -0.05);
+      undertrayGeo.dispose();
+
+      [-1, 1].forEach((side) => {
+        const splitterWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.0, y: -0.13, zFront: 2.74, zBack: 1.45, thick: 0.05 },
+          { x: 0.62, y: -0.13, zFront: 2.62, zBack: 1.5, thick: 0.045 },
+          { x: 0.96, y: -0.09, zFront: 2.42, zBack: 1.58, thick: 0.04 },
+        ]);
+        addPart('carbon', splitterWing);
+        splitterWing.dispose();
+      });
+
+      const tieRodGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.26, 6);
+      [-0.36, 0.36].forEach((tx) => addPart('titanium', tieRodGeo, tx, -0.04, 2.5, -0.35, 0, 0));
+      tieRodGeo.dispose();
+
+      const hoodNacaGeo = new THREE.BoxGeometry(0.42, 0.035, 0.44);
+      addPart('carbon', hoodNacaGeo, 0, 0.23, 1.56, 0.14, 0, 0);
+      hoodNacaGeo.dispose();
+
+      const noseBridgeGlow = new THREE.BoxGeometry(0.46, 0.034, 0.07);
+      addPart('accentGlow', noseBridgeGlow, 0, 0.04, 2.62);
+      noseBridgeGlow.dispose();
+
+      // Deep Cobalt Ground-Effect Undercut Sidepods + Carbon Bargeboards + Cyan Aero Channels
+      const sideIntakeThroat = new THREE.BoxGeometry(0.24, 0.18, 0.38);
+      const sideIntakeVane = new THREE.BoxGeometry(0.22, 0.025, 0.28);
+      const bargeboardGeo = new THREE.BoxGeometry(0.045, 0.22, 0.72);
+      const sideExhaustSlit = new THREE.BoxGeometry(0.055, 0.04, 0.28);
+
+      [-1, 1].forEach((side) => {
+        const sx = side * 0.9;
+        const sidepodLoft = createLoftedBodyGeometry(
+          [
+            { z: -1.9, centerX: sx, topY: 0.24, shoulderY: 0.19, chineY: 0.07, lowerY: -0.05, keelY: -0.08, topW: 0.1, midW: 0.19, botW: 0.12 },
+            { z: -0.55, centerX: sx, topY: 0.27, shoulderY: 0.22, chineY: 0.09, lowerY: -0.05, keelY: -0.08, topW: 0.12, midW: 0.22, botW: 0.14 },
+            { z: 0.78, centerX: sx, topY: 0.25, shoulderY: 0.2, chineY: 0.08, lowerY: -0.05, keelY: -0.08, topW: 0.11, midW: 0.21, botW: 0.13 },
+            { z: 1.15, centerX: sx, topY: 0.18, shoulderY: 0.14, chineY: 0.05, lowerY: -0.04, keelY: -0.07, topW: 0.07, midW: 0.15, botW: 0.1 },
+          ],
+          0.54
+        );
+        addPart('secondary', sidepodLoft);
+        sidepodLoft.dispose();
+
+        addPart('carbon', sideIntakeThroat, sx + side * 0.03, 0.11, 0.94);
+        addPart('titanium', sideIntakeVane, sx + side * 0.03, 0.11, 0.98);
+        addPart('carbon', bargeboardGeo, side * 1.12, 0.01, 0.56, 0, side * 0.08, 0);
+        addPart('accentGlow', sideExhaustSlit, side * 1.07, 0.11, -0.92);
+
+        const skirtRail = createTubeGeometry(
+          [
+            [side * 1.08, -0.06, 0.86],
+            [side * 1.09, -0.07, -0.25],
+            [side * 1.06, -0.06, -1.45],
+          ],
+          0.02,
+          12,
+          6
+        );
+        addPart('accentGlow', skirtRail);
+        skirtRail.dispose();
+      });
+      sideIntakeThroat.dispose();
+      sideIntakeVane.dispose();
+      bargeboardGeo.dispose();
+      sideExhaustSlit.dispose();
+
+      // Swept Front Canards + Dive Planes + Endplates
+      const canardEndplateGeo = new THREE.BoxGeometry(0.045, 0.18, 0.54);
+      const divePlaneGeo = new THREE.BoxGeometry(0.42, 0.028, 0.26);
+      [-1, 1].forEach((side) => {
+        const canardWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.74, y: -0.02, zFront: 2.0, zBack: 1.24, thick: 0.08 },
+          { x: 1.44, y: 0.04, zFront: 1.66, zBack: 1.12, thick: 0.045 },
+        ]);
+        addPart('secondary', canardWing);
+        canardWing.dispose();
+
+        const canardRail = createTubeGeometry(
+          [
+            [side * 0.78, 0.0, 1.98],
+            [side * 1.42, 0.05, 1.66],
+          ],
+          0.018,
+          8,
+          6
+        );
+        addPart('accentGlow', canardRail);
+        canardRail.dispose();
+
+        addPart('carbon', canardEndplateGeo, side * 1.45, 0.05, 1.39);
+        addPart('carbon', divePlaneGeo, side * 1.24, 0.09, 1.48, 0.12, side * -0.25, side * 0.08);
+      });
+      canardEndplateGeo.dispose();
+      divePlaneGeo.dispose();
+
+      // Smoked Sculpted GT Bubble Canopy + Tube Roll-Cage + Roof Airbox Snorkel
+      const tubGeo = new THREE.BoxGeometry(0.76, 0.15, 1.54);
+      addPart('cockpitInterior', tubGeo, 0, 0.35, -0.02);
+      tubGeo.dispose();
+      addUltraCockpitInterior(0.33, -0.02, 1.0, true);
+
+      const canopyLoft = createLoftedBodyGeometry(
+        [
+          { z: -1.14, topY: 0.56, shoulderY: 0.5, chineY: 0.43, lowerY: 0.37, keelY: 0.34, topW: 0.15, midW: 0.3, botW: 0.36 },
+          { z: -0.45, topY: 0.71, shoulderY: 0.65, chineY: 0.51, lowerY: 0.4, keelY: 0.36, topW: 0.21, midW: 0.43, botW: 0.46 },
+          { z: 0.38, topY: 0.66, shoulderY: 0.59, chineY: 0.47, lowerY: 0.38, keelY: 0.35, topW: 0.19, midW: 0.4, botW: 0.43 },
+          { z: 1.06, topY: 0.42, shoulderY: 0.38, chineY: 0.34, lowerY: 0.31, keelY: 0.29, topW: 0.09, midW: 0.22, botW: 0.26 },
+        ],
+        0.82
+      );
+      addPart('canopy', canopyLoft);
+      canopyLoft.dispose();
+
+      // Curved titanium A-pillar & canopy center frame tubes
+      [-1, 1].forEach((side) => {
+        const pillarTube = createTubeGeometry(
+          [
+            [side * 0.24, 0.36, 0.96],
+            [side * 0.4, 0.55, 0.32],
+            [side * 0.38, 0.54, -0.58],
+          ],
+          0.022,
+          12,
+          6
+        );
+        addPart('titanium', pillarTube);
+        pillarTube.dispose();
+      });
+
+      const roofScoopGeo = makeCenteredExtrude(
+        [
+          [-1.38, 0.42],
+          [-0.22, 0.69],
+          [-0.45, 0.79],
+          [-1.4, 0.56],
+        ],
+        0.22,
+        0.03,
+        0.025,
+        2
+      );
+      addPart('secondary', roofScoopGeo);
+      roofScoopGeo.dispose();
+
+      const scoopLipGeo = new THREE.BoxGeometry(0.26, 0.12, 0.08);
+      addPart('titanium', scoopLipGeo, 0, 0.73, -0.25);
+      scoopLipGeo.dispose();
+
+      // Dorsal Shark-Fin Spine + Louvered Rear Engine Cover + Exposed Curved Titanium Exhaust Headers
+      const dorsalFinGeo = makeCenteredExtrude(
+        [
+          [-2.2, 0.34],
+          [-0.85, 0.44],
+          [-1.94, 0.64],
+          [-2.24, 0.58],
+        ],
+        0.06,
+        0.015,
+        0.015,
+        1
+      );
+      addPart('secondary', dorsalFinGeo);
+      dorsalFinGeo.dispose();
+
+      const spineGlow = new THREE.BoxGeometry(0.065, 0.04, 1.25);
+      addPart('accentGlow', spineGlow, 0, 0.57, -1.5, 0.14, 0, 0);
+      spineGlow.dispose();
+
+      const engineBayGeo = new THREE.BoxGeometry(0.66, 0.045, 0.78);
+      addPart('carbon', engineBayGeo, 0, 0.37, -1.62, 0.14, 0, 0);
+      engineBayGeo.dispose();
+      const bayLouverGeo = new THREE.BoxGeometry(0.58, 0.03, 0.07);
+      [-1.36, -1.5, -1.64, -1.78, -1.92].forEach((lz) =>
+        addPart('titanium', bayLouverGeo, 0, 0.4 + (-1.36 - lz) * -0.12, lz, 0.24, 0, 0)
+      );
+      bayLouverGeo.dispose();
+
+      [-1, 1].forEach((side) => {
+        const exhaustPipe = createTubeGeometry(
+          [
+            [side * 0.18, 0.42, -1.35],
+            [side * 0.34, 0.32, -1.82],
+            [side * 0.44, 0.14, -2.32],
+          ],
+          0.048,
+          12,
+          8
+        );
+        addPart('titanium', exhaustPipe);
+        exhaustPipe.dispose();
+      });
+
+      // Curved Swan-Neck Pylons + Cranked Carbon GT Mainplane + Animated Active DRS Flap
+      const wingEndplateGeo = makeCenteredExtrude(
+        [
+          [-2.42, 0.52],
+          [-1.78, 0.62],
+          [-1.88, 1.04],
+          [-2.46, 1.0],
+        ],
+        0.055,
+        0.015,
+        0.015,
+        1
+      );
+      const endplateGlowGeo = new THREE.BoxGeometry(0.035, 0.04, 0.48);
+      const clevisGeo = new THREE.BoxGeometry(0.11, 0.09, 0.36);
+
+      [-1, 1].forEach((side) => {
+        const swanCurve = createTubeGeometry(
+          [
+            [side * 0.56, 0.3, -1.65],
+            [side * 0.62, 0.76, -1.86],
+            [side * 0.62, 0.94, -2.02],
+            [side * 0.62, 0.87, -2.08],
+          ],
+          0.042,
+          14,
+          8
+        );
+        addPart('secondary', swanCurve);
+        swanCurve.dispose();
+
+        addPart('titanium', clevisGeo, side * 0.62, 0.89, -2.04);
+        addPart('secondary', wingEndplateGeo, side * 1.19, 0, 0);
+        addPart('accentGlow', endplateGlowGeo, side * 1.22, 0.89, -2.16, 0.08, 0, 0);
+
+        const crankedMainWing = createCrankedWingGeometry(side as -1 | 1, [
+          { x: 0.0, y: 0.82, zFront: -1.82, zBack: -2.26, thick: 0.095 },
+          { x: 0.62, y: 0.84, zFront: -1.84, zBack: -2.26, thick: 0.088 },
+          { x: 1.18, y: 0.85, zFront: -1.9, zBack: -2.3, thick: 0.075 },
+        ]);
+        addPart('carbon', crankedMainWing);
+        crankedMainWing.dispose();
+      });
+      wingEndplateGeo.dispose();
+      endplateGlowGeo.dispose();
+      clevisGeo.dispose();
+
+      const drsPodGeo = new THREE.BoxGeometry(0.16, 0.1, 0.28);
+      addPart('titanium', drsPodGeo, 0, 0.88, -2.14);
+      drsPodGeo.dispose();
+      const drsPodGlow = new THREE.BoxGeometry(0.1, 0.04, 0.06);
+      addPart('accentGlow', drsPodGlow, 0, 0.88, -2.29);
+      drsPodGlow.dispose();
+
+      const wingTrim = new THREE.BoxGeometry(2.38, 0.032, 0.065);
+      addPart('accentGlow', wingTrim, 0, 0.85, -2.33);
+      wingTrim.dispose();
+
+      // Animated Active DRS Upper Carbon Flap
+      const drsFlapGeo = trackGeo(new THREE.BoxGeometry(2.32, 0.045, 0.17));
+      const drsFlapMesh = new THREE.Mesh(drsFlapGeo, carbonMat);
+      drsFlapMesh.position.set(0, 0.93, -2.28);
+      drsFlapMesh.rotation.set(0.24, 0, 0);
+      chassisGroup.add(drsFlapMesh);
+      animatedAeroFlaps.push({
+        mesh: drsFlapMesh,
+        baseRotX: 0.24,
+        cruiseTilt: -0.05,
+        boostTilt: -0.22,
+        phase: 0,
+      });
+
+      // 4 Repulsor Turbine Pods + Titanium Suspension Wishbones
       [
-        [-2.38, -0.14],
-        [1.76, -0.14],
-        [2.52, 0.04],
-        [1.42, 0.27],
-        [0.36, 0.42],
-        [-1.16, 0.45],
-        [-2.38, 0.24],
-      ],
-      1.52,
-      0.12,
-      0.085,
-      3
-    );
+        [-1.08, 1.25, -0.68],
+        [1.08, 1.25, 0.68],
+        [-1.16, -1.35, -0.7],
+        [1.16, -1.35, 0.7],
+      ].forEach(([px, pz, edgeX]) => {
+        addTurbinePod(px, pz, -0.16, 1.02);
+        addUltraPodStruts(px, pz, -0.16, edgeX, -0.1);
+      });
+
+      // Carbon Rear Diffuser + Taillight Bar + Titanium Bezels + Twin Oversized Afterburners
+      const diffuserGeo = new THREE.BoxGeometry(1.68, 0.08, 0.48);
+      addPart('carbon', diffuserGeo, 0, -0.125, -2.28, 0.16, 0, 0);
+      diffuserGeo.dispose();
+      const diffStrakeGeo = new THREE.BoxGeometry(0.04, 0.18, 0.44);
+      [-0.64, -0.24, 0.24, 0.64].forEach((sx) => addPart('carbon', diffStrakeGeo, sx, -0.09, -2.31));
+      diffStrakeGeo.dispose();
+
+      const tailBar = new THREE.BoxGeometry(1.58, 0.068, 0.075);
+      addPart('tailLight', tailBar, 0, 0.2, -2.46);
+      tailBar.dispose();
+      const f1RainLight = new THREE.BoxGeometry(0.12, 0.11, 0.07);
+      addPart('tailLight', f1RainLight, 0, 0.02, -2.47);
+      f1RainLight.dispose();
+      const tailBezelGeo = new THREE.TorusGeometry(0.15, 0.026, 8, 18);
+      [-0.62, 0.62].forEach((tx) => addPart('titanium', tailBezelGeo, tx, 0.2, -2.46));
+      tailBezelGeo.dispose();
+
+      const flameGeo = trackGeo(new THREE.ConeGeometry(0.18, 1.3, 14));
+      flameGeo.rotateX(-Math.PI / 2);
+      flameGeo.translate(0, 0, -0.65);
+      const coreFlameGeo = trackGeo(new THREE.ConeGeometry(0.165, 1.24, 10));
+      coreFlameGeo.rotateX(-Math.PI / 2);
+      coreFlameGeo.translate(0, 0, -0.62);
+
+      [-0.44, 0.44].forEach((tx) => addAfterburner(tx, 0.06, -2.4, 0.24, 0.4, 0.18, 1.3, flameGeo, coreFlameGeo));
+    } else {
+      // =========================================================================
+      // VALKYRIE-X (STANDARD / GHOST): Pearl Titanium + Deep Cobalt GT Flagship Wedge + Swan-Neck Wing
+      // =========================================================================
+      const hullGeo = makeCenteredExtrude(
+        [
+          [-2.38, -0.14],
+          [1.76, -0.14],
+          [2.52, 0.04],
+          [1.42, 0.27],
+          [0.36, 0.42],
+          [-1.16, 0.45],
+          [-2.38, 0.24],
+        ],
+        1.52,
+        0.12,
+        0.085,
+        3
+      );
     addPart('hull', hullGeo);
     hullGeo.dispose();
 
@@ -1669,7 +2978,7 @@ export function createHypercarMesh(
 
     [-0.44, 0.44].forEach((tx) => addAfterburner(tx, 0.06, -2.38, 0.23, 0.38, 0.17, 1.25, flameGeo, coreFlameGeo));
 
-    if (isUltraPlayer) {
+    if (isLegacyUltra) {
       addUltraCockpitInterior(0.33, -0.02, 1.0);
       [
         [-1.08, 1.25, -0.68],
@@ -1744,6 +3053,7 @@ export function createHypercarMesh(
       const tailBezelGeo = new THREE.TorusGeometry(0.15, 0.026, 8, 18);
       [-0.62, 0.62].forEach((tx) => addPart('titanium', tailBezelGeo, tx, 0.2, -2.44));
       tailBezelGeo.dispose();
+    }
     }
   } else if (chassisStyle === 'solaris') {
     // =========================================================================
@@ -2590,7 +3900,7 @@ export function createHypercarMesh(
   chassisGroup.add(boostAura);
 
   const updateBoosters =
-    animatedBoosters.length > 0
+    animatedBoosters.length > 0 || animatedAeroFlaps.length > 0
       ? (dt: number, elapsed: number, speedRatio: number, boosting: boolean) => {
           const spinRate = boosting ? 24.0 : 2.3 + speedRatio * 14.5;
           const baseAperture = boosting ? 1.16 : 1.0 + speedRatio * 0.07;
@@ -2611,6 +3921,24 @@ export function createHypercarMesh(
             b.plasmaRing.position.z = b.baseRingZ + ringExtend + ringOsc;
             const ringScale = (boosting ? 1.18 : 0.96 + speedRatio * 0.1) + Math.cos(elapsed * 4.4 + b.phase) * 0.05;
             b.plasmaRing.scale.set(ringScale, ringScale, 1);
+
+            if (b.secondaryRing && b.baseSecondaryRingZ !== undefined) {
+              const secOsc = Math.cos(elapsed * 5.2 + b.phase) * (boosting ? 0.06 : 0.04);
+              b.secondaryRing.position.z = b.baseSecondaryRingZ + ringExtend * 1.4 + secOsc;
+              const secScale = (boosting ? 1.12 : 0.92 + speedRatio * 0.12) + Math.sin(elapsed * 5.2 + b.phase) * 0.05;
+              b.secondaryRing.scale.set(secScale, secScale, 1);
+            }
+            if (b.shockCone && b.baseConeZ !== undefined) {
+              const coneShift = boosting ? -0.11 : -speedRatio * 0.04;
+              b.shockCone.position.z = b.baseConeZ + coneShift + Math.sin(elapsed * 3.8 + b.phase) * 0.02;
+            }
+          }
+
+          for (let i = 0; i < animatedAeroFlaps.length; i++) {
+            const flap = animatedAeroFlaps[i];
+            const microTrim = Math.sin(elapsed * 2.1 + flap.phase) * 0.035;
+            const targetTilt = boosting ? flap.boostTilt : speedRatio * flap.cruiseTilt;
+            flap.mesh.rotation.x = flap.baseRotX + targetTilt + microTrim;
           }
 
           // Subtle living idle flame shimmer when parked / creeping
