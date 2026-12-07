@@ -13,6 +13,7 @@ import { useOnlineStatus } from './utils/pwa';
 import {
   GameSettings,
   loadGameSettings,
+  QuizHudLayout,
   saveGameSettings,
 } from './utils/settings';
 
@@ -430,6 +431,25 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectQuizHudLayout = useCallback((layout: QuizHudLayout) => {
+    setSettings((prev) => {
+      if (prev.quizHudLayout === layout) return prev;
+      const next: GameSettings = { ...prev, quizHudLayout: layout };
+      saveGameSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleQuizHudLayout = useCallback(() => {
+    setSettings((prev) => {
+      const nextLayout: QuizHudLayout =
+        prev.quizHudLayout === 'learning' ? 'race_view' : 'learning';
+      const next: GameSettings = { ...prev, quizHudLayout: nextLayout };
+      saveGameSettings(next);
+      return next;
+    });
+  }, []);
+
   const handleCloseSettings = useCallback(() => {
     setSettingsOpen(false);
     bgmRef.current?.stopPreviewAndResumeMenu(settingsRef.current.raceBgm);
@@ -538,6 +558,7 @@ export default function App() {
         onChangeBgmVolume={handleChangeBgmVolume}
         onChangeSfxVolume={handleChangeSfxVolume}
         onSelectPlayerModelDetail={handleSelectPlayerModelDetail}
+        onSelectQuizHudLayout={handleSelectQuizHudLayout}
       />
 
       {/* In-Race Unobtrusive HUD */}
@@ -551,6 +572,7 @@ export default function App() {
           showBestGhost={settings.showBestGhost}
           showLastGhost={settings.showLastGhost}
           isFullscreen={isFullscreen}
+          quizHudLayout={settings.quizHudLayout}
           onToggleDock={() => setDockCollapsed((v) => !v)}
           onToggleMute={handleToggleMute}
           onTogglePause={handleTogglePause}
@@ -559,6 +581,7 @@ export default function App() {
           onUseSubItem={handleUseSubItem}
           onSelectQuizLane={(idx) => engineRef.current?.selectQuizLane(idx)}
           onToggleFullscreen={toggleFullscreen}
+          onToggleQuizHudLayout={handleToggleQuizHudLayout}
         />
       )}
     </main>

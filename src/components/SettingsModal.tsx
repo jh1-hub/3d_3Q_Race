@@ -4,6 +4,7 @@ import {
   Check,
   Download,
   Flag,
+  LayoutTemplate,
   Loader2,
   Music,
   Settings,
@@ -32,7 +33,7 @@ import {
   usePWAInstall,
 } from '../utils/pwa';
 import { getCourseRankings } from '../utils/rankings';
-import { GameSettings } from '../utils/settings';
+import { GameSettings, QuizHudLayout } from '../utils/settings';
 
 interface SettingsModalProps {
   open: boolean;
@@ -46,6 +47,7 @@ interface SettingsModalProps {
   onChangeBgmVolume: (volume: number) => void;
   onChangeSfxVolume: (volume: number) => void;
   onSelectPlayerModelDetail: (detail: PlayerModelDetail) => void;
+  onSelectQuizHudLayout: (layout: QuizHudLayout) => void;
 }
 
 type SettingsTab = 'audio' | 'rankings' | 'guide';
@@ -62,6 +64,7 @@ export function SettingsModal({
   onChangeBgmVolume,
   onChangeSfxVolume,
   onSelectPlayerModelDetail,
+  onSelectQuizHudLayout,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('audio');
   const [rankingCourseId, setRankingCourseId] = useState<CourseId>(() =>
@@ -307,6 +310,49 @@ export function SettingsModal({
                     />
                     <span className="font-mono-num text-[10px] font-semibold text-slate-400">100</span>
                   </div>
+                </div>
+              </div>
+
+              {/* Quiz Display Layout Selector */}
+              <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <LayoutTemplate className="h-4 w-4 shrink-0 text-cyan-400" />
+                    <span className="text-sm font-bold text-white">クイズ・カウントダウン表示位置</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    レース中の問題文タップでも切替可能
+                  </span>
+                </div>
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectQuizHudLayout('learning')}
+                    className={`min-h-[44px] rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                      settings.quizHudLayout === 'learning'
+                        ? 'border-cyan-400/70 bg-cyan-500/15 text-white'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">学習重視（標準・中央）</div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      問題文と4択を中央に見やすく表示
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectQuizHudLayout('race_view')}
+                    className={`min-h-[44px] rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                      settings.quizHudLayout === 'race_view'
+                        ? 'border-amber-400/70 bg-amber-500/15 text-white'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">コース重視（上部コンパクト）</div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      上部へ格納しコースやギミックを広く表示
+                    </div>
+                  </button>
                 </div>
               </div>
 

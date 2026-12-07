@@ -23,6 +23,8 @@ export const RACE_BGM_TRACKS: RaceBgmTrackMeta[] = [
   },
 ];
 
+export type QuizHudLayout = 'learning' | 'race_view';
+
 export interface GameSettings {
   bgmEnabled: boolean;
   sfxEnabled: boolean;
@@ -33,6 +35,7 @@ export interface GameSettings {
   showBestGhost: boolean;
   showLastGhost: boolean;
   playerModelDetail: PlayerModelDetail;
+  quizHudLayout: QuizHudLayout;
 }
 
 const SETTINGS_STORAGE_KEY = 'hyperion_gp_settings_v1';
@@ -47,6 +50,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   showBestGhost: true,
   showLastGhost: true,
   playerModelDetail: 'ultra',
+  quizHudLayout: 'learning',
 };
 
 const VALID_TRACK_IDS = new Set<string>(RACE_BGM_TRACKS.map((t) => t.id));
@@ -78,6 +82,7 @@ export function loadGameSettings(): GameSettings {
       showBestGhost: typeof parsed.showBestGhost === 'boolean' ? parsed.showBestGhost : true,
       showLastGhost: typeof parsed.showLastGhost === 'boolean' ? parsed.showLastGhost : true,
       playerModelDetail: parsed.playerModelDetail === 'standard' ? 'standard' : 'ultra',
+      quizHudLayout: parsed.quizHudLayout === 'race_view' ? 'race_view' : 'learning',
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

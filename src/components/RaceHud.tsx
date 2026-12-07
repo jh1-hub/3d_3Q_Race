@@ -1,10 +1,12 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bomb,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ChevronsDown,
+  ChevronsUp,
   Crosshair,
   Flame,
   Maximize2,
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 import { RaceTelemetry, SUB_ITEMS, SubItemType } from '../game/types';
 import { formatRaceTime } from '../utils/formatTime';
+import { QuizHudLayout } from '../utils/settings';
 
 export interface TouchDragIndicator {
   active: boolean;
@@ -42,6 +45,7 @@ interface RaceHudProps {
   showBestGhost: boolean;
   showLastGhost: boolean;
   isFullscreen: boolean;
+  quizHudLayout: QuizHudLayout;
   onToggleDock: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
@@ -50,6 +54,7 @@ interface RaceHudProps {
   onUseSubItem: () => void;
   onSelectQuizLane: (laneIndex: number) => void;
   onToggleFullscreen: () => void;
+  onToggleQuizHudLayout: () => void;
 }
 
 function SubItemIcon({ type, className = 'h-6 w-6' }: { type: SubItemType; className?: string }) {
@@ -84,6 +89,7 @@ export function RaceHud({
   showBestGhost,
   showLastGhost,
   isFullscreen,
+  quizHudLayout,
   onToggleDock,
   onToggleMute,
   onTogglePause,
@@ -92,6 +98,7 @@ export function RaceHud({
   onUseSubItem,
   onSelectQuizLane,
   onToggleFullscreen,
+  onToggleQuizHudLayout,
 }: RaceHudProps) {
   const pathD = useMemo(() => {
     if (minimapPoints.length === 0) return '';
@@ -101,6 +108,26 @@ export function RaceHud({
         .join(' ') + ' Z'
     );
   }, [minimapPoints]);
+
+  const [viewport, setViewport] = useState(() =>
+    typeof window !== 'undefined'
+      ? { width: window.innerWidth, height: window.innerHeight }
+      : { width: 1280, height: 720 }
+  );
+
+  useEffect(() => {
+    const handleResize = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const isLearningLayout = quizHudLayout === 'learning';
+  const isWideDock = !isLearningLayout && viewport.width >= 900;
+  const isShortViewport = viewport.height < 560;
+  const isCompactWidth = viewport.width < 640;
+  const isLargeViewport = viewport.width >= 1120 && viewport.height >= 700;
 
   const isActiveRace = telemetry.phase === 'racing' || telemetry.phase === 'countdown';
   const isFinishing = telemetry.phase === 'finishing';
@@ -112,6 +139,270 @@ export function RaceHud({
   const hitAlert = telemetry.hitAlert;
   const manualGaugeRatio = Math.max(0, Math.min(1, telemetry.manualGauge));
   const manualGaugeFull = manualGaugeRatio >= 0.999;
+
+  const quizEta = activeQuiz ? Math.max(1, Math.ceil(activeQuiz.etaSeconds)) : 0;
+  const etaRingSizeClass = isShortViewport || isCompactWidth
+    ? 'h-6 w-6 text-xs border'
+    : isLargeViewport
+      ? 'h-10 w-10 text-lg border-2'
+      : 'h-8 w-8 text-sm border-[1.5px]';
+  const etaUrgencyClass =
+    quizEta <= 2
+      ? 'border-rose-400/90 bg-rose-950/80 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.45)]'
+      : quizEta <= 3
+        ? 'border-amber-400/90 bg-amber-950/75 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.38)]'
+        : 'border-cyan-400/80 bg-[#050914]/90 text-white shadow-[0_0_12px_rgba(6,182,212,0.35)]';
+
+  const alertsOverlayContent = (
+    <>
+      {hitAlert && (
+        <div
+          className="flex items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs sm:text-sm font-bold text-white shadow-xl"
+          style={{
+            borderColor: hitAlert.accentHex,
+            backgroundColor: isLearningLayout ? 'rgba(20, 8, 12, 0.94)' : 'rgba(20, 8, 12, 0.88)',
+            boxShadow: `0 0 24px ${hitAlert.accentHex}44`,
+          }}
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: hitAlert.accentHex }} />
+          <span>{hitAlert.source}</span>
+        </div>
+      )}
+
+      {telemetry.incomingThreat && (
+        <div
+          className={`flex items-center gap-2 rounded-lg border px-3 py-1 text-[11px] sm:text-xs font-bold tracking-wider shadow-lg ${
+            telemetry.incomingThreat === 'satellite'
+              ? 'border-orange-400/75 bg-[#241004]/90 text-orange-200'
+              : 'border-red-500/65 bg-[#1e060b]/88 text-red-200'
+          }`}
+        >
+          <AlertTriangle
+            className={`h-3.5 w-3.5 shrink-0 ${
+              telemetry.incomingThreat === 'satellite' ? 'text-orange-400' : 'text-red-400'
+            }`}
+          />
+          <span>
+            {telemetry.incomingThreat === 'satellite'
+              ? 'SATELLITE LASER 照準中 · DODGE!'
+              : telemetry.incomingThreat === 'laser'
+                ? 'PLASMA LASER 後方接近 · WARNING'
+                : 'SPREAD MISSILE 接近中 · INCOMING'}
+          </span>
+        </div>
+      )}
+
+      {!activeQuiz && telemetry.eventNotice && !hitAlert && (
+        <div className="rounded-lg border border-cyan-400/35 bg-[#070b14]/86 px-3 py-1 text-[11px] sm:text-xs font-semibold text-cyan-200">
+          {telemetry.eventNotice}
+        </div>
+      )}
+    </>
+  );
+
+  // Classic Learning-focused Quiz Overlay (Previous centered design, question area tappable to switch)
+  const learningQuizOverlayContent = (
+    <>
+      {activeQuiz && (
+        <>
+          <div className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 border-cyan-400/80 bg-[#050914]/94 shadow-[0_0_24px_rgba(6,182,212,0.42)]">
+            <span className="font-mono-num text-2xl sm:text-3xl font-bold leading-none text-white">
+              {quizEta}
+            </span>
+          </div>
+
+          <div className="w-full rounded-2xl border border-cyan-400/45 bg-[#070b14]/92 px-4 py-3 shadow-2xl">
+            <button
+              type="button"
+              onPointerDown={stopProp}
+              onPointerUp={stopProp}
+              onClick={onToggleQuizHudLayout}
+              title="問題文タップで表示位置を切り替え（上部コース重視へ）"
+              aria-label="問題文をタップしてコース重視レイアウトへ切り替え"
+              className="pointer-events-auto block w-full cursor-pointer rounded-lg text-left transition-colors hover:bg-white/[0.04] active:bg-cyan-500/10"
+            >
+              <div className="flex items-center justify-between gap-3 text-[11px] font-mono-num">
+                <span className="flex items-center gap-1 font-semibold tracking-wider text-cyan-400">
+                  <span>QUIZ GATE</span>
+                  <ChevronsUp className="h-3.5 w-3.5 text-cyan-300/70" />
+                </span>
+                <span className="text-slate-400">
+                  正答 {telemetry.quizCorrectCount}
+                  {telemetry.quizStreak >= 2 && (
+                    <span className="text-amber-300 font-bold"> · {telemetry.quizStreak}連続</span>
+                  )}
+                  {' · '}獲得パーツ {telemetry.earnedCards.length}個
+                </span>
+              </div>
+
+              <p className="mt-1.5 text-center text-sm sm:text-base font-bold leading-snug text-white">
+                {activeQuiz.questionText}
+              </p>
+            </button>
+
+            {activeQuiz.showLanes ? (
+              <div className="mt-2.5 grid grid-cols-4 gap-1.5 sm:gap-2">
+                {activeQuiz.lanes.map((lane) => {
+                  const isPlayerLane = activeQuiz.playerLaneIndex === lane.laneIndex;
+                  const itemMeta = SUB_ITEMS[lane.itemKind];
+                  return (
+                    <button
+                      key={lane.laneIndex}
+                      type="button"
+                      onPointerDown={stopProp}
+                      onPointerUp={stopProp}
+                      onClick={() => onSelectQuizLane(lane.laneIndex)}
+                      className={`pointer-events-auto min-w-0 flex flex-col justify-start rounded-lg border px-1.5 sm:px-2 py-2 text-left transition-colors cursor-pointer ${
+                        isPlayerLane
+                          ? 'border-cyan-300 bg-cyan-500/24 ring-1 ring-cyan-300/60'
+                          : 'border-white/15 bg-slate-900/85 hover:border-white/35'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1 text-[10px] font-mono-num">
+                        <span className={isPlayerLane ? 'font-bold text-cyan-200' : 'text-slate-400'}>
+                          L{lane.laneIndex + 1}
+                        </span>
+                        {!isTimeAttack && (
+                          <span
+                            className="flex items-center gap-0.5 font-bold"
+                            style={{ color: itemMeta.accentHex }}
+                          >
+                            <SubItemIcon type={lane.itemKind} className="h-3 w-3" />
+                            <span className="hidden sm:inline">{itemMeta.shortLabel}</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 flex flex-1 w-full items-center justify-center text-center text-[10.5px] sm:text-xs font-bold leading-snug text-white [overflow-wrap:anywhere] whitespace-normal">
+                        {lane.termName}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-1.5 text-center text-[11px] text-slate-400">
+                まもなく4レーンに選択肢が表示されます…
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {alertsOverlayContent}
+    </>
+  );
+
+  // Race-View Compact Top Quiz Overlay (question area tappable to switch back to learning mode)
+  const raceViewQuizOverlayContent = (
+    <>
+      {activeQuiz && (
+        <div
+          className={`w-full rounded-xl sm:rounded-2xl border border-cyan-400/40 bg-[#060a14]/76 backdrop-blur-[3px] shadow-xl ${
+            isShortViewport ? 'px-2.5 py-1.5' : 'px-3 py-2 sm:px-3.5 sm:py-2.5'
+          }`}
+        >
+          <button
+            type="button"
+            onPointerDown={stopProp}
+            onPointerUp={stopProp}
+            onClick={onToggleQuizHudLayout}
+            title="問題文タップで表示位置を切り替え（中央の学習重視へ）"
+            aria-label="問題文をタップして学習重視レイアウトへ切り替え"
+            className="pointer-events-auto block w-full cursor-pointer rounded-lg text-left transition-colors hover:bg-white/[0.04] active:bg-cyan-500/10"
+          >
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono-num">
+              <div className="flex items-center gap-2 min-w-0">
+                <div
+                  aria-label={`残り ${quizEta} 秒`}
+                  className={`flex shrink-0 items-center justify-center rounded-full font-mono-num font-bold leading-none transition-colors ${etaRingSizeClass} ${etaUrgencyClass}`}
+                >
+                  {quizEta}
+                </div>
+                <span className="flex items-center gap-1 font-semibold tracking-wider text-cyan-300 truncate">
+                  <span>QUIZ GATE</span>
+                  <ChevronsDown className="h-3.5 w-3.5 shrink-0 text-cyan-300/70" />
+                </span>
+              </div>
+              <span className="text-slate-300/90 shrink-0">
+                正答 {telemetry.quizCorrectCount}
+                {telemetry.quizStreak >= 2 && (
+                  <span className="text-amber-300 font-bold"> · {telemetry.quizStreak}連続</span>
+                )}
+                <span className="hidden xs:inline sm:inline">
+                  {' · '}獲得パーツ {telemetry.earnedCards.length}個
+                </span>
+              </span>
+            </div>
+
+            <p
+              className={`mt-1 text-center font-bold text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)] ${
+                isShortViewport
+                  ? 'text-xs leading-tight'
+                  : 'text-xs sm:text-sm md:text-[15px] leading-snug'
+              }`}
+            >
+              {activeQuiz.questionText}
+            </p>
+          </button>
+
+          {activeQuiz.showLanes ? (
+            <div className={`grid grid-cols-4 gap-1 sm:gap-1.5 ${isShortViewport ? 'mt-1.5' : 'mt-2'}`}>
+              {activeQuiz.lanes.map((lane) => {
+                const isPlayerLane = activeQuiz.playerLaneIndex === lane.laneIndex;
+                const itemMeta = SUB_ITEMS[lane.itemKind];
+                return (
+                  <button
+                    key={lane.laneIndex}
+                    type="button"
+                    onPointerDown={stopProp}
+                    onPointerUp={stopProp}
+                    onClick={() => onSelectQuizLane(lane.laneIndex)}
+                    className={`pointer-events-auto min-w-0 flex flex-col justify-start rounded-lg border px-1 sm:px-1.5 text-left transition-colors cursor-pointer ${
+                      isShortViewport ? 'py-1' : 'py-1.5'
+                    } ${
+                      isPlayerLane
+                        ? 'border-cyan-300 bg-cyan-500/28 ring-1 ring-cyan-300/60'
+                        : 'border-white/15 bg-slate-900/72 hover:border-white/35'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-0.5 text-[9.5px] sm:text-[10px] font-mono-num">
+                      <span className={isPlayerLane ? 'font-bold text-cyan-200' : 'text-slate-400'}>
+                        L{lane.laneIndex + 1}
+                      </span>
+                      {!isTimeAttack && (
+                        <span
+                          className="flex items-center gap-0.5 font-bold"
+                          style={{ color: itemMeta.accentHex }}
+                        >
+                          <SubItemIcon type={lane.itemKind} className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                          <span className="hidden lg:inline">{itemMeta.shortLabel}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`mt-0.5 flex flex-1 w-full items-center justify-center text-center font-bold text-white [overflow-wrap:anywhere] whitespace-normal ${
+                        isShortViewport
+                          ? 'text-[10px] leading-tight'
+                          : 'text-[10.5px] sm:text-[11.5px] leading-tight'
+                      }`}
+                    >
+                      {lane.termName}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-1 text-center text-[10.5px] sm:text-[11px] text-slate-300/85">
+              まもなく4レーンに選択肢が表示されます…
+            </div>
+          )}
+        </div>
+      )}
+
+      {alertsOverlayContent}
+    </>
+  );
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-5">
@@ -151,13 +442,13 @@ export function RaceHud({
         </div>
       )}
 
-      {/* Top Row: Left Telemetry + Item Slot (or Ghost Legend in TA) | Top-Right Minimap */}
-      <div className="flex items-start justify-between gap-2.5 sm:gap-4">
+      {/* Top Row: Left Telemetry + Item Slot | Center Quiz Dock (on wide screens) | Right Minimap + Fullscreen */}
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
         {/* Top-Left Telemetry & Held Item Slot */}
-        <div className="flex flex-wrap sm:flex-col items-start gap-2 shrink-0">
+        <div className="flex flex-wrap sm:flex-col items-start gap-1.5 sm:gap-2 shrink-0">
           <div
             onPointerDown={stopProp}
-            className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/10 bg-[#070b14]/88 px-3.5 py-2 text-slate-100 shadow-lg"
+            className="pointer-events-auto flex items-center gap-2 sm:gap-3 rounded-xl border border-white/10 bg-[#070b14]/84 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-slate-100 shadow-lg"
           >
             {isTimeAttack ? (
               <div className="flex items-baseline gap-1.5 pr-2.5 border-r border-white/10">
@@ -247,10 +538,10 @@ export function RaceHud({
               onPointerDown={stopProp}
               onClick={onUseSubItem}
               disabled={!heldMeta}
-              className={`pointer-events-auto relative overflow-hidden flex items-center gap-2.5 rounded-xl border px-3 py-1.5 sm:py-2 text-left shadow-lg transition-transform ${
+              className={`pointer-events-auto relative overflow-hidden flex items-center gap-2 rounded-xl border px-2.5 py-1 sm:px-3 sm:py-1.5 text-left shadow-lg transition-transform ${
                 heldMeta
-                  ? 'bg-[#081020]/95 hover:scale-[1.03] active:scale-95 cursor-pointer'
-                  : 'border-white/10 bg-[#070b14]/82 opacity-80 cursor-default'
+                  ? 'bg-[#081020]/90 hover:scale-[1.03] active:scale-95 cursor-pointer'
+                  : 'border-white/10 bg-[#070b14]/78 opacity-80 cursor-default'
               }`}
               style={
                 heldMeta
@@ -298,13 +589,31 @@ export function RaceHud({
           )}
         </div>
 
+        {/* Wide-screen Top-Center Sky Dock (Course-View mode): keeps middle track & gimmicks unobstructed */}
+        {!isLearningLayout && isWideDock && isActiveRace && (
+          <div className="pointer-events-none flex-1 min-w-0 flex justify-center px-1">
+            <div className="flex w-full max-w-[43rem] flex-col items-center gap-1.5">
+              {raceViewQuizOverlayContent}
+            </div>
+          </div>
+        )}
+
         {/* Top-Right Minimap & Fullscreen Toggle */}
         <div className="flex items-start gap-2 shrink-0">
           <div
             onPointerDown={stopProp}
-            className="hidden sm:flex flex-col items-center rounded-xl border border-white/10 bg-[#070b14]/88 p-2.5 shadow-lg shrink-0"
+            className="hidden sm:flex flex-col items-center rounded-xl border border-white/10 bg-[#070b14]/86 p-2 shadow-lg shrink-0"
           >
-            <svg viewBox="0 0 100 100" className="h-24 w-24">
+            <svg
+              viewBox="0 0 100 100"
+              className={
+                isLearningLayout
+                  ? 'h-24 w-24'
+                  : isShortViewport
+                    ? 'h-14 w-14'
+                    : 'h-20 w-20 lg:h-24 lg:w-24'
+              }
+            >
               {pathD && (
                 <>
                   <path
@@ -359,134 +668,52 @@ export function RaceHud({
         </div>
       </div>
 
-      {/* Horizontally Dead-Center & Upper-Center Quiz / Feedback Overlay */}
-      <div className="pointer-events-none fixed left-1/2 top-16 sm:top-[13%] z-20 flex w-[min(94vw,42rem)] -translate-x-1/2 flex-col items-center gap-2">
-        {activeQuiz && (
-          <>
-            {/* Centered Circular Frame with Large Countdown Number Only */}
-            <div className="flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 border-cyan-400/80 bg-[#050914]/94 shadow-[0_0_24px_rgba(6,182,212,0.42)]">
-              <span className="font-mono-num text-2xl sm:text-3xl font-bold leading-none text-white">
-                {Math.max(1, Math.ceil(activeQuiz.etaSeconds))}
-              </span>
-            </div>
+      {/* Learning Mode: Horizontally Dead-Center & Upper-Center Quiz / Feedback Overlay */}
+      {isLearningLayout && isActiveRace && (
+        <div className="pointer-events-none fixed left-1/2 top-16 sm:top-[13%] z-20 flex w-[min(94vw,42rem)] -translate-x-1/2 flex-col items-center gap-2">
+          {learningQuizOverlayContent}
+        </div>
+      )}
 
-            <div className="w-full rounded-2xl border border-cyan-400/45 bg-[#070b14]/92 px-4 py-3 shadow-2xl">
-              <div className="flex items-center justify-between gap-3 text-[11px] font-mono-num">
-                <span className="font-semibold tracking-wider text-cyan-400">
-                  QUIZ GATE
-                </span>
-                <span className="text-slate-400">
-                  正答 {telemetry.quizCorrectCount}
-                  {telemetry.quizStreak >= 2 && (
-                    <span className="text-amber-300 font-bold"> · {telemetry.quizStreak}連続</span>
-                  )}
-                  {' · '}獲得パーツ {telemetry.earnedCards.length}個
-                </span>
-              </div>
+      {/* Course-View Mode (Compact / Medium Viewport): Top-Anchored Quiz Overlay directly under top HUD */}
+      {!isLearningLayout && !isWideDock && isActiveRace && (
+        <div className="pointer-events-none z-20 mt-1.5 flex w-[min(95vw,40rem)] flex-col items-center gap-1.5 self-center">
+          {raceViewQuizOverlayContent}
+        </div>
+      )}
 
-              <p className="mt-1.5 text-center text-sm sm:text-base font-bold leading-snug text-white">
-                {activeQuiz.questionText}
-              </p>
-
-              {activeQuiz.showLanes ? (
-                <div className="mt-2.5 grid grid-cols-4 gap-1.5 sm:gap-2">
-                  {activeQuiz.lanes.map((lane) => {
-                    const isPlayerLane = activeQuiz.playerLaneIndex === lane.laneIndex;
-                    const itemMeta = SUB_ITEMS[lane.itemKind];
-                    return (
-                      <button
-                        key={lane.laneIndex}
-                        type="button"
-                        onPointerDown={stopProp}
-                        onClick={() => onSelectQuizLane(lane.laneIndex)}
-                        className={`pointer-events-auto min-w-0 flex flex-col justify-start rounded-lg border px-1.5 sm:px-2 py-2 text-left transition-colors cursor-pointer ${
-                          isPlayerLane
-                            ? 'border-cyan-300 bg-cyan-500/24 ring-1 ring-cyan-300/60'
-                            : 'border-white/15 bg-slate-900/85 hover:border-white/35'
-                        }`}
-                      >
-                        <div className="flex w-full items-center justify-between gap-1 text-[10px] font-mono-num">
-                          <span className={isPlayerLane ? 'font-bold text-cyan-200' : 'text-slate-400'}>
-                            L{lane.laneIndex + 1}
-                          </span>
-                          {!isTimeAttack && (
-                            <span
-                              className="flex items-center gap-0.5 font-bold"
-                              style={{ color: itemMeta.accentHex }}
-                            >
-                              <SubItemIcon type={lane.itemKind} className="h-3 w-3" />
-                              <span className="hidden sm:inline">{itemMeta.shortLabel}</span>
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1 flex flex-1 w-full items-center justify-center text-center text-[10.5px] sm:text-xs font-bold leading-snug text-white [overflow-wrap:anywhere] whitespace-normal">
-                          {lane.termName}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="mt-1.5 text-center text-[11px] text-slate-400">
-                  まもなく4レーンに選択肢が表示されます…
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
-        {hitAlert && (
-          <div
-            className="flex items-center gap-2 rounded-xl border px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xl"
-            style={{
-              borderColor: hitAlert.accentHex,
-              backgroundColor: 'rgba(20, 8, 12, 0.94)',
-              boxShadow: `0 0 24px ${hitAlert.accentHex}44`,
-            }}
-          >
-            <AlertTriangle className="h-4.5 w-4.5 shrink-0" style={{ color: hitAlert.accentHex }} />
-            <span>{hitAlert.source}</span>
-          </div>
-        )}
-
-        {telemetry.incomingThreat && (
-          <div
-            className={`flex items-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-bold tracking-wider shadow-lg ${
-              telemetry.incomingThreat === 'satellite'
-                ? 'border-orange-400/75 bg-[#241004]/94 text-orange-200'
-                : 'border-red-500/65 bg-[#1e060b]/92 text-red-200'
-            }`}
-          >
-            <AlertTriangle
-              className={`h-3.5 w-3.5 shrink-0 ${
-                telemetry.incomingThreat === 'satellite' ? 'text-orange-400' : 'text-red-400'
-              }`}
-            />
-            <span>
-              {telemetry.incomingThreat === 'satellite'
-                ? 'SATELLITE LASER 照準中 · DODGE!'
-                : telemetry.incomingThreat === 'laser'
-                  ? 'PLASMA LASER 後方接近 · WARNING'
-                  : 'SPREAD MISSILE 接近中 · INCOMING'}
-            </span>
-          </div>
-        )}
-
-        {!activeQuiz && telemetry.eventNotice && !hitAlert && (
-          <div className="rounded-lg border border-cyan-400/35 bg-[#070b14]/90 px-3.5 py-1 text-xs font-semibold text-cyan-200">
-            {telemetry.eventNotice}
-          </div>
-        )}
-      </div>
-
-      {/* Center Status Prompts (Countdown, Finishing Celebration, or Pause Modal) */}
-      <div className="flex flex-1 items-center justify-center">
+      {/* Center / Upper-Center Status Prompts (Countdown, Finishing Celebration, or Pause Modal) */}
+      <div
+        className={`flex flex-1 justify-center ${
+          telemetry.phase === 'countdown' && !isLearningLayout
+            ? `items-start ${isShortViewport ? 'pt-[6vh]' : 'pt-[9vh] sm:pt-[11vh]'}`
+            : 'items-center'
+        }`}
+      >
         {telemetry.phase === 'countdown' && (
           <div className="text-center">
-            <div className="font-display text-7xl sm:text-8xl font-bold tracking-tight text-cyan-400 drop-shadow-[0_4px_24px_rgba(6,182,212,0.55)] font-mono-num">
+            <div
+              className={`font-display font-bold tracking-tight text-cyan-400 drop-shadow-[0_4px_24px_rgba(6,182,212,0.55)] font-mono-num ${
+                isLearningLayout
+                  ? 'text-7xl sm:text-8xl'
+                  : isShortViewport
+                    ? 'text-4xl'
+                    : isCompactWidth
+                      ? 'text-5xl'
+                      : isLargeViewport
+                        ? 'text-7xl'
+                        : 'text-6xl'
+              }`}
+            >
               {telemetry.countdownValue > 0 ? telemetry.countdownValue : 'GO'}
             </div>
-            <p className="mt-2 text-xs tracking-widest text-slate-300">
+            <p
+              className={
+                isLearningLayout
+                  ? 'mt-2 text-xs tracking-widest text-slate-300'
+                  : 'mt-1.5 inline-block rounded-full bg-[#070b14]/60 px-3 py-0.5 text-[10.5px] sm:text-xs tracking-wider text-slate-200 backdrop-blur-[2px]'
+              }
+            >
               自動アクセル · ← → / ドラッグでハンドル · 正答レーンでターボ＆パーツ獲得
             </p>
           </div>
