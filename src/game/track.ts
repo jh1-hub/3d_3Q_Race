@@ -1,6 +1,24 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  buildCourseRoadDetails,
+  buildLightweightLunarScenery,
+  buildLightweightOceanicScenery,
+  buildLightweightOrbitalScenery,
+  buildLightweightSkyCityScenery,
+  buildLunarFrontierScenery,
+  buildOceanicCityScenery,
+  buildOrbitalCityScenery,
+  buildSculptedPylonGeometry,
+  buildSculptedStanchionGeometry,
+  buildSkyCityScenery,
+  buildSkycityPodGeometry,
+  buildTrackStreetlightGeometries,
+  SceneryBuildContext,
+  TurbineBladeTransform,
+} from './scenery';
 import { ProceduralTextures } from './textures';
-import { CourseId, resolveSubCourse } from './types';
+import { CourseDetailLevel, CourseId, resolveSubCourse } from './types';
 
 export interface TrackSample {
   s: number; // 0..1 normalized progress
@@ -17,7 +35,7 @@ export interface BoostPad {
   lateral: number; // -1..1 normalized across track half-width
   width: number;
   length: number;
-  mesh: THREE.Mesh;
+  mesh?: THREE.Mesh;
 }
 
 export interface FloatPad {
@@ -25,7 +43,7 @@ export interface FloatPad {
   lateral: number;
   width: number;
   length: number;
-  mesh: THREE.Mesh;
+  mesh?: THREE.Mesh;
 }
 
 export interface TrackData {
@@ -181,29 +199,15 @@ function getCourseControlPoints(courseId: CourseId, variantIndex = 0): THREE.Vec
   }
 }
 
-function isClearOfTrack(
-  tx: number,
-  tz: number,
-  samples: TrackSample[],
-  minDist: number
-): boolean {
-  const minDistSq = minDist * minDist;
-  for (let j = 0; j < samples.length; j += 8) {
-    const sp = samples[j].position;
-    const dx = tx - sp.x;
-    const dz = tz - sp.z;
-    if (dx * dx + dz * dz < minDistSq) {
-      return false;
-    }
-  }
-  return true;
-}
+const _turbDummy = new THREE.Object3D();
 
 export function createTrack(
   courseKey: string,
   textures: ProceduralTextures,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  courseDetail: CourseDetailLevel = 'detailed'
 ): TrackData {
+  const isDetailedCourse = courseDetail === 'detailed';
   const courseSpec = resolveSubCourse(courseKey);
   const courseId = courseSpec.baseCourseId;
   const group = new THREE.Group();
@@ -285,160 +289,337 @@ export function createTrack(
   }
 
   // Build Road Deck Ribbon + Underside Hull + Side Energy Barriers
-  const segCount = SAMPLE_COUNT;
-  const vertCount = (segCount + 1) * 2;
+  const segCount = isDetailedCourse ? SAMPLE_COUNT * 2 : SAMPLE_COUNT;
+  const roadStride = isDetailedCourse ? 10 : 2;
+  const vertCount = (segCount + 1) * roadStride;
   const roadPos = new Float32Array(vertCount * 3);
   const roadNorm = new Float32Array(vertCount * 3);
   const roadUv = new Float32Array(vertCount * 2);
   const roadIndices: number[] = [];
 
-  const deckVertCount = (segCount + 1) * 6;
+  const deckStride = isDetailedCourse ? 12 : 6;
+  const deckVertCount = (segCount + 1) * deckStride;
   const deckPos = new Float32Array(deckVertCount * 3);
   const deckIndices: number[] = [];
 
-  const railPos = new Float32Array((segCount + 1) * 4 * 3);
+  // In detailed mode each side rail has a 5-point 3D chamfered cross-section (10 pts/seg = 4 closed faces/side)
+  const railStride = isDetailedCourse ? 10 : 4;
+  const railPos = new Float32Array((segCount + 1) * railStride * 3);
   const railIndices: number[] = [];
 
   const tileLength = 16;
   const uvRepeatTotal = Math.round(totalLength / tileLength);
 
+  // 10-point cambered/beveled transverse road profile (x normalized in [-1..1] * halfWidth, y in meters)
+  const detailedRoadProfile: { xFrac: number; y: number }[] = [
+    { xFrac: -1.0, y: 0.16 },
+    { xFrac: -0.9, y: 0.02 },
+    { xFrac: -0.72, y: -0.025 },
+    { xFrac: -0.4, y: 0.0 },
+    { xFrac: -0.04, y: 0.028 },
+    { xFrac: 0.04, y: 0.028 },
+    { xFrac: 0.4, y: 0.0 },
+    { xFrac: 0.72, y: -0.025 },
+    { xFrac: 0.9, y: 0.02 },
+    { xFrac: 1.0, y: 0.16 },
+  ];
+  const detailedRoadLocalNormals: { nx: number; ny: number }[] = detailedRoadProfile.map((_, idx) => {
+    const prev = detailedRoadProfile[Math.max(0, idx - 1)];
+    const next = detailedRoadProfile[Math.min(detailedRoadProfile.length - 1, idx + 1)];
+    const dx = (next.xFrac - prev.xFrac) * halfWidth;
+    const dy = next.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { nx: -dy / len, ny: dx / len };
+  });
+
+  const interpPos = new THREE.Vector3();
+  const interpRight = new THREE.Vector3();
+  const interpUp = new THREE.Vector3();
+  const tmpV = new THREE.Vector3();
+
   for (let i = 0; i <= segCount; i++) {
-    const s = samples[i % SAMPLE_COUNT];
+    if (!isDetailedCourse || i % 2 === 0) {
+      const s = samples[Math.floor((i * SAMPLE_COUNT) / segCount) % SAMPLE_COUNT];
+      interpPos.copy(s.position);
+      interpRight.copy(s.right);
+      interpUp.copy(s.up);
+    } else {
+      const baseIdx = Math.floor(i / 2) % SAMPLE_COUNT;
+      const nextIdx = (baseIdx + 1) % SAMPLE_COUNT;
+      const uNorm = (i / segCount) % 1;
+      interpPos.copy(curve.getPointAt(uNorm));
+      interpRight.copy(samples[baseIdx].right).add(samples[nextIdx].right).normalize();
+      interpUp.copy(samples[baseIdx].up).add(samples[nextIdx].up).normalize();
+    }
+
     const vCoord = (i / segCount) * uvRepeatTotal;
+    const vi = i * roadStride;
 
-    const leftEdge = s.position.clone().addScaledVector(s.right, -halfWidth);
-    const rightEdge = s.position.clone().addScaledVector(s.right, halfWidth);
+    if (isDetailedCourse) {
+      for (let k = 0; k < roadStride; k++) {
+        const prof = detailedRoadProfile[k];
+        const lNorm = detailedRoadLocalNormals[k];
+        tmpV
+          .copy(interpPos)
+          .addScaledVector(interpRight, prof.xFrac * halfWidth)
+          .addScaledVector(interpUp, prof.y);
+        roadPos[(vi + k) * 3] = tmpV.x;
+        roadPos[(vi + k) * 3 + 1] = tmpV.y;
+        roadPos[(vi + k) * 3 + 2] = tmpV.z;
 
-    const vi = i * 2;
-    roadPos[vi * 3] = leftEdge.x;
-    roadPos[vi * 3 + 1] = leftEdge.y;
-    roadPos[vi * 3 + 2] = leftEdge.z;
-    roadNorm[vi * 3] = s.up.x;
-    roadNorm[vi * 3 + 1] = s.up.y;
-    roadNorm[vi * 3 + 2] = s.up.z;
-    roadUv[vi * 2] = 0;
-    roadUv[vi * 2 + 1] = vCoord;
+        const nx = interpRight.x * lNorm.nx + interpUp.x * lNorm.ny;
+        const ny = interpRight.y * lNorm.nx + interpUp.y * lNorm.ny;
+        const nz = interpRight.z * lNorm.nx + interpUp.z * lNorm.ny;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        roadNorm[(vi + k) * 3] = nx / nLen;
+        roadNorm[(vi + k) * 3 + 1] = ny / nLen;
+        roadNorm[(vi + k) * 3 + 2] = nz / nLen;
 
-    roadPos[(vi + 1) * 3] = rightEdge.x;
-    roadPos[(vi + 1) * 3 + 1] = rightEdge.y;
-    roadPos[(vi + 1) * 3 + 2] = rightEdge.z;
-    roadNorm[(vi + 1) * 3] = s.up.x;
-    roadNorm[(vi + 1) * 3 + 1] = s.up.y;
-    roadNorm[(vi + 1) * 3 + 2] = s.up.z;
-    roadUv[(vi + 1) * 2] = 1;
-    roadUv[(vi + 1) * 2 + 1] = vCoord;
+        roadUv[(vi + k) * 2] = (prof.xFrac + 1) * 0.5;
+        roadUv[(vi + k) * 2 + 1] = vCoord;
+      }
+    } else {
+      const leftEdge = interpPos.clone().addScaledVector(interpRight, -halfWidth);
+      const rightEdge = interpPos.clone().addScaledVector(interpRight, halfWidth);
+      roadPos[vi * 3] = leftEdge.x;
+      roadPos[vi * 3 + 1] = leftEdge.y;
+      roadPos[vi * 3 + 2] = leftEdge.z;
+      roadNorm[vi * 3] = interpUp.x;
+      roadNorm[vi * 3 + 1] = interpUp.y;
+      roadNorm[vi * 3 + 2] = interpUp.z;
+      roadUv[vi * 2] = 0;
+      roadUv[vi * 2 + 1] = vCoord;
 
-    const ilEdge = s.position.clone().addScaledVector(s.right, -halfWidth);
-    const olTop = s.position.clone().addScaledVector(s.right, -(halfWidth + 0.55)).addScaledVector(s.up, 1.05);
-    const olBot = s.position.clone().addScaledVector(s.right, -(halfWidth + 0.35)).addScaledVector(s.up, -1.65);
-    const orBot = s.position.clone().addScaledVector(s.right, halfWidth + 0.35).addScaledVector(s.up, -1.65);
-    const orTop = s.position.clone().addScaledVector(s.right, halfWidth + 0.55).addScaledVector(s.up, 1.05);
-    const irEdge = s.position.clone().addScaledVector(s.right, halfWidth);
+      roadPos[(vi + 1) * 3] = rightEdge.x;
+      roadPos[(vi + 1) * 3 + 1] = rightEdge.y;
+      roadPos[(vi + 1) * 3 + 2] = rightEdge.z;
+      roadNorm[(vi + 1) * 3] = interpUp.x;
+      roadNorm[(vi + 1) * 3 + 1] = interpUp.y;
+      roadNorm[(vi + 1) * 3 + 2] = interpUp.z;
+      roadUv[(vi + 1) * 2] = 1;
+      roadUv[(vi + 1) * 2 + 1] = vCoord;
+    }
 
-    const di = i * 6;
-    const pts = [ilEdge, olTop, olBot, orBot, orTop, irEdge];
-    for (let k = 0; k < 6; k++) {
+    const ilEdge = interpPos.clone().addScaledVector(interpRight, -halfWidth).addScaledVector(interpUp, isDetailedCourse ? 0.14 : 0);
+    const olTop = interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.6)).addScaledVector(interpUp, 1.08);
+    const olBot = interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.36)).addScaledVector(interpUp, -1.65);
+    const orBot = interpPos.clone().addScaledVector(interpRight, halfWidth + 0.36).addScaledVector(interpUp, -1.65);
+    const orTop = interpPos.clone().addScaledVector(interpRight, halfWidth + 0.6).addScaledVector(interpUp, 1.08);
+    const irEdge = interpPos.clone().addScaledVector(interpRight, halfWidth).addScaledVector(interpUp, isDetailedCourse ? 0.14 : 0);
+
+    const di = i * deckStride;
+    const pts = isDetailedCourse
+      ? [
+          ilEdge,
+          interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.28)).addScaledVector(interpUp, 1.12),
+          olTop,
+          interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.84)).addScaledVector(interpUp, -0.28),
+          olBot,
+          interpPos.clone().addScaledVector(interpRight, -4.4).addScaledVector(interpUp, -2.25),
+          interpPos.clone().addScaledVector(interpRight, 4.4).addScaledVector(interpUp, -2.25),
+          orBot,
+          interpPos.clone().addScaledVector(interpRight, halfWidth + 0.84).addScaledVector(interpUp, -0.28),
+          orTop,
+          interpPos.clone().addScaledVector(interpRight, halfWidth + 0.28).addScaledVector(interpUp, 1.12),
+          irEdge,
+        ]
+      : [ilEdge, olTop, olBot, orBot, orTop, irEdge];
+    for (let k = 0; k < deckStride; k++) {
       deckPos[(di + k) * 3] = pts[k].x;
       deckPos[(di + k) * 3 + 1] = pts[k].y;
       deckPos[(di + k) * 3 + 2] = pts[k].z;
     }
 
-    const rlA = s.position.clone().addScaledVector(s.right, -(halfWidth + 0.12)).addScaledVector(s.up, 0.85);
-    const rlB = s.position.clone().addScaledVector(s.right, -(halfWidth + 0.12)).addScaledVector(s.up, 1.12);
-    const rrA = s.position.clone().addScaledVector(s.right, halfWidth + 0.12).addScaledVector(s.up, 0.85);
-    const rrB = s.position.clone().addScaledVector(s.right, halfWidth + 0.12).addScaledVector(s.up, 1.12);
-
-    const ri = i * 4;
-    const rPts = [rlA, rlB, rrA, rrB];
-    for (let k = 0; k < 4; k++) {
-      railPos[(ri + k) * 3] = rPts[k].x;
-      railPos[(ri + k) * 3 + 1] = rPts[k].y;
-      railPos[(ri + k) * 3 + 2] = rPts[k].z;
+    const ri = i * railStride;
+    if (isDetailedCourse) {
+      // Left 3D energy conduit rail (inner-bot -> inner-top -> outer-top -> outer-bot -> inner-bot)
+      const rPts = [
+        interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.06)).addScaledVector(interpUp, 0.78),
+        interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.06)).addScaledVector(interpUp, 1.16),
+        interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.34)).addScaledVector(interpUp, 1.24),
+        interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.36)).addScaledVector(interpUp, 0.82),
+        interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.06)).addScaledVector(interpUp, 0.78),
+        // Right 3D energy conduit rail
+        interpPos.clone().addScaledVector(interpRight, halfWidth + 0.06).addScaledVector(interpUp, 0.78),
+        interpPos.clone().addScaledVector(interpRight, halfWidth + 0.36).addScaledVector(interpUp, 0.82),
+        interpPos.clone().addScaledVector(interpRight, halfWidth + 0.34).addScaledVector(interpUp, 1.24),
+        interpPos.clone().addScaledVector(interpRight, halfWidth + 0.06).addScaledVector(interpUp, 1.16),
+        interpPos.clone().addScaledVector(interpRight, halfWidth + 0.06).addScaledVector(interpUp, 0.78),
+      ];
+      for (let k = 0; k < railStride; k++) {
+        railPos[(ri + k) * 3] = rPts[k].x;
+        railPos[(ri + k) * 3 + 1] = rPts[k].y;
+        railPos[(ri + k) * 3 + 2] = rPts[k].z;
+      }
+    } else {
+      const rlA = interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.12)).addScaledVector(interpUp, 0.85);
+      const rlB = interpPos.clone().addScaledVector(interpRight, -(halfWidth + 0.12)).addScaledVector(interpUp, 1.12);
+      const rrA = interpPos.clone().addScaledVector(interpRight, halfWidth + 0.12).addScaledVector(interpUp, 0.85);
+      const rrB = interpPos.clone().addScaledVector(interpRight, halfWidth + 0.12).addScaledVector(interpUp, 1.12);
+      const rPts = [rlA, rlB, rrA, rrB];
+      for (let k = 0; k < 4; k++) {
+        railPos[(ri + k) * 3] = rPts[k].x;
+        railPos[(ri + k) * 3 + 1] = rPts[k].y;
+        railPos[(ri + k) * 3 + 2] = rPts[k].z;
+      }
     }
 
     if (i < segCount) {
-      roadIndices.push(vi, vi + 2, vi + 1);
-      roadIndices.push(vi + 1, vi + 2, vi + 3);
+      for (let q = 0; q < roadStride - 1; q++) {
+        // Wind CCW when viewed from +up so FrontSide matches upward normal
+        roadIndices.push(vi + q, vi + q + 1, vi + q + roadStride);
+        roadIndices.push(vi + q + 1, vi + q + roadStride + 1, vi + q + roadStride);
+      }
 
-      deckIndices.push(di, di + 6, di + 1);
-      deckIndices.push(di + 1, di + 6, di + 7);
-      deckIndices.push(di + 1, di + 7, di + 2);
-      deckIndices.push(di + 2, di + 7, di + 8);
-      deckIndices.push(di + 2, di + 8, di + 3);
-      deckIndices.push(di + 3, di + 8, di + 9);
-      deckIndices.push(di + 3, di + 9, di + 4);
-      deckIndices.push(di + 4, di + 9, di + 10);
-      deckIndices.push(di + 4, di + 10, di + 5);
-      deckIndices.push(di + 5, di + 10, di + 11);
+      for (let q = 0; q < deckStride - 1; q++) {
+        deckIndices.push(di + q, di + q + deckStride, di + q + 1);
+        deckIndices.push(di + q + 1, di + q + deckStride, di + q + deckStride + 1);
+      }
 
-      railIndices.push(ri, ri + 4, ri + 1);
-      railIndices.push(ri + 1, ri + 4, ri + 5);
-      railIndices.push(ri + 2, ri + 3, ri + 6);
-      railIndices.push(ri + 3, ri + 7, ri + 6);
+      if (isDetailedCourse) {
+        for (let q = 0; q < 4; q++) {
+          railIndices.push(ri + q, ri + q + railStride, ri + q + 1);
+          railIndices.push(ri + q + 1, ri + q + railStride, ri + q + railStride + 1);
+        }
+        for (let q = 5; q < 9; q++) {
+          railIndices.push(ri + q, ri + q + railStride, ri + q + 1);
+          railIndices.push(ri + q + 1, ri + q + railStride, ri + q + railStride + 1);
+        }
+      } else {
+        railIndices.push(ri, ri + 4, ri + 1);
+        railIndices.push(ri + 1, ri + 4, ri + 5);
+        railIndices.push(ri + 2, ri + 3, ri + 6);
+        railIndices.push(ri + 3, ri + 7, ri + 6);
+      }
     }
   }
 
-  const roadGeo = trackGeo(new THREE.BufferGeometry());
-  roadGeo.setAttribute('position', new THREE.BufferAttribute(roadPos, 3));
-  roadGeo.setAttribute('normal', new THREE.BufferAttribute(roadNorm, 3));
-  roadGeo.setAttribute('uv', new THREE.BufferAttribute(roadUv, 2));
-  roadGeo.setIndex(roadIndices);
-
+  const roadTint =
+    !isDetailedCourse
+      ? 0xffffff
+      : courseId === 'oceanic'
+        ? 0xccfbf1
+        : courseId === 'lunar'
+          ? 0xfef3c7
+          : courseId === 'skycity'
+            ? 0xf3e8ff
+            : 0xdbeafe;
   const roadMat = trackMat(
     new THREE.MeshStandardMaterial({
+      color: roadTint,
       map: textures.trackAlbedo,
       emissiveMap: textures.trackEmissive,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 1.35,
+      emissive: new THREE.Color(isDetailedCourse ? courseSpec.railColor : 0xffffff),
+      emissiveIntensity: isDetailedCourse ? 1.45 : 1.35,
       roughnessMap: textures.trackRoughness,
       bumpMap: textures.trackBump,
-      bumpScale: 0.042,
-      roughness: 0.72,
-      metalness: 0.35,
-      side: THREE.DoubleSide,
+      bumpScale: isDetailedCourse ? (courseId === 'lunar' ? 0.068 : 0.052) : 0.042,
+      roughness: isDetailedCourse
+        ? courseId === 'skycity'
+          ? 0.42
+          : courseId === 'oceanic'
+            ? 0.48
+            : courseId === 'lunar'
+              ? 0.78
+              : 0.58
+        : 0.72,
+      metalness: isDetailedCourse
+        ? courseId === 'skycity'
+          ? 0.52
+          : courseId === 'lunar'
+            ? 0.25
+            : 0.42
+        : 0.35,
+      side: THREE.FrontSide,
     })
   );
-  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
-  roadMesh.receiveShadow = true;
-  group.add(roadMesh);
 
-  const deckGeo = trackGeo(new THREE.BufferGeometry());
-  deckGeo.setAttribute('position', new THREE.BufferAttribute(deckPos, 3));
-  deckGeo.setIndex(deckIndices);
-  deckGeo.computeVertexNormals();
+  // Compute smooth continuous normals across the full loop before slicing into frustum-cullable spatial chunks
+  const deckNormalHelper = new THREE.BufferGeometry();
+  deckNormalHelper.setAttribute('position', new THREE.BufferAttribute(deckPos, 3));
+  deckNormalHelper.setIndex(deckIndices);
+  deckNormalHelper.computeVertexNormals();
+  const deckNorm = deckNormalHelper.attributes.normal.array as Float32Array;
+  deckNormalHelper.dispose();
+
   const deckColor =
-    courseId === 'lunar' ? 0x1e2433 : courseId === 'skycity' ? 0x191838 : 0x0b1220;
+    courseId === 'lunar' ? 0x1e2433 : courseId === 'skycity' ? 0x191838 : courseId === 'oceanic' ? 0x0b1f33 : 0x0b1220;
   const deckMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: deckColor,
       metalness: 0.65,
       roughness: 0.45,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     })
   );
-  const deckMesh = new THREE.Mesh(deckGeo, deckMat);
-  deckMesh.receiveShadow = true;
-  group.add(deckMesh);
 
-  const railGeo = trackGeo(new THREE.BufferGeometry());
-  railGeo.setAttribute('position', new THREE.BufferAttribute(railPos, 3));
-  railGeo.setIndex(railIndices);
-  railGeo.computeVertexNormals();
+  const railNormalHelper = new THREE.BufferGeometry();
+  railNormalHelper.setAttribute('position', new THREE.BufferAttribute(railPos, 3));
+  railNormalHelper.setIndex(railIndices);
+  railNormalHelper.computeVertexNormals();
+  const railNorm = railNormalHelper.attributes.normal.array as Float32Array;
+  railNormalHelper.dispose();
+
   const railMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: courseSpec.railColor,
       emissive: courseSpec.railEmissive,
       emissiveIntensity: 2.0,
       roughness: 0.25,
-      side: THREE.DoubleSide,
+      side: isDetailedCourse ? THREE.FrontSide : THREE.DoubleSide,
     })
   );
-  const railMesh = new THREE.Mesh(railGeo, railMat);
-  group.add(railMesh);
 
-  // Guardrail Energy Barrier Stanchions (120 pairs = 240 instances in 1 draw call for rapid optical flow)
-  const stanchionPairs = 120;
-  const stanchionGeo = trackGeo(new THREE.BoxGeometry(0.32, 1.45, 0.42));
+  const TRACK_CHUNK_COUNT = 12;
+  const addChunkedRibbon = (
+    stride: number,
+    idxPerSeg: number,
+    posArr: Float32Array,
+    normArr: Float32Array,
+    uvArr: Float32Array | null,
+    indices: number[],
+    mat: THREE.Material,
+    receiveShadow: boolean
+  ) => {
+    for (let c = 0; c < TRACK_CHUNK_COUNT; c++) {
+      const segStart = Math.floor((c * segCount) / TRACK_CHUNK_COUNT);
+      const segEnd = Math.floor(((c + 1) * segCount) / TRACK_CHUNK_COUNT);
+      if (segEnd <= segStart) continue;
+
+      const vStart = segStart * stride;
+      const vEnd = (segEnd + 1) * stride;
+      const chunkGeo = trackGeo(new THREE.BufferGeometry());
+      chunkGeo.setAttribute('position', new THREE.BufferAttribute(posArr.slice(vStart * 3, vEnd * 3), 3));
+      chunkGeo.setAttribute('normal', new THREE.BufferAttribute(normArr.slice(vStart * 3, vEnd * 3), 3));
+      if (uvArr) {
+        chunkGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr.slice(vStart * 2, vEnd * 2), 2));
+      }
+
+      const iStart = segStart * idxPerSeg;
+      const iEnd = segEnd * idxPerSeg;
+      const cIdx = new Uint16Array(iEnd - iStart);
+      for (let k = iStart; k < iEnd; k++) {
+        cIdx[k - iStart] = indices[k] - vStart;
+      }
+      chunkGeo.setIndex(new THREE.BufferAttribute(cIdx, 1));
+      chunkGeo.computeBoundingBox();
+      chunkGeo.computeBoundingSphere();
+
+      const mesh = new THREE.Mesh(chunkGeo, mat);
+      mesh.receiveShadow = receiveShadow;
+      group.add(mesh);
+    }
+  };
+
+  addChunkedRibbon(roadStride, (roadStride - 1) * 6, roadPos, roadNorm, roadUv, roadIndices, roadMat, true);
+  addChunkedRibbon(deckStride, (deckStride - 1) * 6, deckPos, deckNorm, null, deckIndices, deckMat, false);
+  addChunkedRibbon(railStride, isDetailedCourse ? 48 : 12, railPos, railNorm, null, railIndices, railMat, false);
+
+  // Guardrail Energy Barrier Stanchions
+  const stanchionPairs = isDetailedCourse ? 140 : 120;
+  const stanchionGeo = trackGeo(
+    isDetailedCourse ? buildSculptedStanchionGeometry() : new THREE.BoxGeometry(0.32, 1.45, 0.42)
+  );
   const stanchionMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x162238,
@@ -450,6 +631,7 @@ export function createTrack(
   const stanchionDummy = new THREE.Object3D();
   const _basisMat = new THREE.Matrix4();
   const _basisLeft = new THREE.Vector3();
+  const _negTangent = new THREE.Vector3();
   for (let i = 0; i < stanchionPairs; i++) {
     const s = samples[Math.floor((i / stanchionPairs) * SAMPLE_COUNT)];
     _basisLeft.copy(s.right).negate();
@@ -459,14 +641,14 @@ export function createTrack(
 
     stanchionDummy.position
       .copy(s.position)
-      .addScaledVector(s.right, -(halfWidth + 0.34))
+      .addScaledVector(s.right, -(halfWidth + 0.38))
       .addScaledVector(s.up, 0.42);
     stanchionDummy.updateMatrix();
     stanchionInst.setMatrixAt(i * 2, stanchionDummy.matrix);
 
     stanchionDummy.position
       .copy(s.position)
-      .addScaledVector(s.right, halfWidth + 0.34)
+      .addScaledVector(s.right, halfWidth + 0.38)
       .addScaledVector(s.up, 0.42);
     stanchionDummy.updateMatrix();
     stanchionInst.setMatrixAt(i * 2 + 1, stanchionDummy.matrix);
@@ -474,6 +656,66 @@ export function createTrack(
   stanchionInst.instanceMatrix.needsUpdate = true;
   stanchionInst.computeBoundingSphere();
   group.add(stanchionInst);
+
+  // Trackside Cantilever Streetlights / Highway Masts (detailed mode only)
+  if (isDetailedCourse) {
+    const { poleGeo: lightPoleGeo, lampGeo: lightLampGeo } = buildTrackStreetlightGeometries();
+    trackGeo(lightPoleGeo);
+    trackGeo(lightLampGeo);
+    const lightPoleMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.82, roughness: 0.28 })
+    );
+    const lightLampMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe0f2fe,
+        emissive: courseSpec.railEmissive,
+        emissiveIntensity: 2.1,
+        roughness: 0.2,
+      })
+    );
+    const lightSamples: TrackSample[] = [];
+    const lightCandidates = 64;
+    for (let i = 0; i < lightCandidates; i++) {
+      const sNorm = i / lightCandidates;
+      if (sNorm < 0.03 || sNorm > 0.925 || Math.abs(sNorm - 0.48) < 0.025) continue;
+      lightSamples.push(samples[Math.floor(sNorm * SAMPLE_COUNT) % SAMPLE_COUNT]);
+    }
+    if (lightSamples.length > 0) {
+      const poleInst = new THREE.InstancedMesh(lightPoleGeo, lightPoleMat, lightSamples.length * 2);
+      const lampInst = new THREE.InstancedMesh(lightLampGeo, lightLampMat, lightSamples.length * 2);
+      lightSamples.forEach((s, idx) => {
+        // Right barrier (+X points inward = -s.right)
+        _basisLeft.copy(s.right).negate();
+        _basisMat.makeBasis(_basisLeft, s.up, s.tangent);
+        stanchionDummy.quaternion.setFromRotationMatrix(_basisMat);
+        stanchionDummy.scale.set(1, 1, 1);
+        stanchionDummy.position
+          .copy(s.position)
+          .addScaledVector(s.right, halfWidth + 0.56)
+          .addScaledVector(s.up, 0.9);
+        stanchionDummy.updateMatrix();
+        poleInst.setMatrixAt(idx * 2, stanchionDummy.matrix);
+        lampInst.setMatrixAt(idx * 2, stanchionDummy.matrix);
+
+        // Left barrier (+X points inward = +s.right)
+        _negTangent.copy(s.tangent).negate();
+        _basisMat.makeBasis(s.right, s.up, _negTangent);
+        stanchionDummy.quaternion.setFromRotationMatrix(_basisMat);
+        stanchionDummy.position
+          .copy(s.position)
+          .addScaledVector(s.right, -(halfWidth + 0.56))
+          .addScaledVector(s.up, 0.9);
+        stanchionDummy.updateMatrix();
+        poleInst.setMatrixAt(idx * 2 + 1, stanchionDummy.matrix);
+        lampInst.setMatrixAt(idx * 2 + 1, stanchionDummy.matrix);
+      });
+      poleInst.instanceMatrix.needsUpdate = true;
+      lampInst.instanceMatrix.needsUpdate = true;
+      poleInst.computeBoundingSphere();
+      lampInst.computeBoundingSphere();
+      group.add(poleInst, lampInst);
+    }
+  }
 
   // Corner Turn Warning Chevron Boards on outside of tight turns (1 InstancedMesh)
   const cornerPlacements: { sampleIdx: number; side: -1 | 1 }[] = [];
@@ -553,10 +795,10 @@ export function createTrack(
   gantryGroup.quaternion.setFromRotationMatrix(sfMatrix);
   gantryGroup.position.copy(startSample.position);
 
-  const pillarGeo = trackGeo(new THREE.BoxGeometry(1.3, 11.2, 1.7));
-  const pillarShoulderGeo = trackGeo(new THREE.BoxGeometry(1.75, 2.4, 2.2));
-  const pillarStripGeo = trackGeo(new THREE.BoxGeometry(0.18, 9.6, 1.78));
-  const beaconSpireGeo = trackGeo(new THREE.ConeGeometry(0.42, 2.4, 6));
+  const pillarGeo = new THREE.BoxGeometry(1.3, 11.2, 1.7);
+  const pillarShoulderGeo = new THREE.BoxGeometry(1.75, 2.4, 2.2);
+  const pillarStripGeo = new THREE.BoxGeometry(0.18, 9.6, 1.78);
+  const beaconSpireGeo = new THREE.ConeGeometry(0.42, 2.4, 6);
   const pillarMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x162033,
@@ -573,39 +815,67 @@ export function createTrack(
     })
   );
 
+  const gantrySolidParts: THREE.BufferGeometry[] = [];
+  const gantryGlowParts: THREE.BufferGeometry[] = [];
+  const pushGantryPart = (list: THREE.BufferGeometry[], src: THREE.BufferGeometry, px: number, py: number, pz: number) => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    g.translate(px, py, pz);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    for (const key of Object.keys(g.attributes)) {
+      if (key !== 'position' && key !== 'normal' && key !== 'uv') {
+        g.deleteAttribute(key);
+      }
+    }
+    list.push(g);
+  };
+
   [-halfWidth - 0.9, halfWidth + 0.9].forEach((px) => {
-    const p = new THREE.Mesh(pillarGeo, pillarMat);
-    p.position.set(px, 5.5, 0);
-    p.castShadow = !isSoftwareGl;
-    gantryGroup.add(p);
-
-    const foot = new THREE.Mesh(pillarShoulderGeo, pillarMat);
-    foot.position.set(px, 1.2, 0);
-    gantryGroup.add(foot);
-
-    const strip = new THREE.Mesh(pillarStripGeo, gantryGlowMat);
-    strip.position.set(px + (px > 0 ? -0.64 : 0.64), 5.6, 0);
-    gantryGroup.add(strip);
-
-    const spire = new THREE.Mesh(beaconSpireGeo, gantryGlowMat);
-    spire.position.set(px, 12.3, 0);
-    gantryGroup.add(spire);
+    pushGantryPart(gantrySolidParts, pillarGeo, px, 5.5, 0);
+    pushGantryPart(gantrySolidParts, pillarShoulderGeo, px, 1.2, 0);
+    pushGantryPart(gantryGlowParts, pillarStripGeo, px + (px > 0 ? -0.64 : 0.64), 5.6, 0);
+    pushGantryPart(gantryGlowParts, beaconSpireGeo, px, 12.3, 0);
   });
 
-  const beamGeo = trackGeo(new THREE.BoxGeometry(halfWidth * 2 + 3.4, 1.5, 1.9));
-  const beam = new THREE.Mesh(beamGeo, pillarMat);
-  beam.position.set(0, 10.6, 0);
-  gantryGroup.add(beam);
+  const beamGeo = new THREE.BoxGeometry(halfWidth * 2 + 3.4, 1.5, 1.9);
+  pushGantryPart(gantrySolidParts, beamGeo, 0, 10.6, 0);
 
-  const upperTrussGeo = trackGeo(new THREE.BoxGeometry(halfWidth * 2 + 2.2, 0.45, 1.3));
-  const upperTruss = new THREE.Mesh(upperTrussGeo, pillarMat);
-  upperTruss.position.set(0, 11.6, 0);
-  gantryGroup.add(upperTruss);
+  const upperTrussGeo = new THREE.BoxGeometry(halfWidth * 2 + 2.2, 0.45, 1.3);
+  pushGantryPart(gantrySolidParts, upperTrussGeo, 0, 11.6, 0);
 
-  const lightBarGeo = trackGeo(new THREE.BoxGeometry(halfWidth * 1.88, 0.3, 2.0));
-  const lightBar = new THREE.Mesh(lightBarGeo, gantryGlowMat);
-  lightBar.position.set(0, 9.8, 0);
-  gantryGroup.add(lightBar);
+  const lightBarGeo = new THREE.BoxGeometry(halfWidth * 1.88, 0.3, 2.0);
+  pushGantryPart(gantryGlowParts, lightBarGeo, 0, 9.8, 0);
+
+  // 5 Race Signal Light Pods beneath main gantry bridge
+  const signalPodGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.25, 12);
+  signalPodGeo.rotateX(Math.PI / 2);
+  [-3.2, -1.6, 0, 1.6, 3.2].forEach((sx) => {
+    pushGantryPart(gantryGlowParts, signalPodGeo, sx, 9.25, -0.92);
+  });
+
+  pillarGeo.dispose();
+  pillarShoulderGeo.dispose();
+  pillarStripGeo.dispose();
+  beaconSpireGeo.dispose();
+  beamGeo.dispose();
+  upperTrussGeo.dispose();
+  lightBarGeo.dispose();
+  signalPodGeo.dispose();
+
+  const mergedGantrySolid = mergeGeometries(gantrySolidParts, false);
+  gantrySolidParts.forEach((g) => g.dispose());
+  if (mergedGantrySolid) {
+    trackGeo(mergedGantrySolid);
+    const gantrySolidMesh = new THREE.Mesh(mergedGantrySolid, pillarMat);
+    gantrySolidMesh.castShadow = !isSoftwareGl;
+    gantryGroup.add(gantrySolidMesh);
+  }
+
+  const mergedGantryGlow = mergeGeometries(gantryGlowParts, false);
+  gantryGlowParts.forEach((g) => g.dispose());
+  if (mergedGantryGlow) {
+    trackGeo(mergedGantryGlow);
+    gantryGroup.add(new THREE.Mesh(mergedGantryGlow, gantryGlowMat));
+  }
 
   // Overhead HYPERION GP Banner facing approaching racers
   const bannerGeo = trackGeo(new THREE.PlaneGeometry(14.0, 3.1));
@@ -619,18 +889,9 @@ export function createTrack(
   bannerFront.position.set(0, 10.7, -1.0);
   bannerFront.rotation.y = Math.PI;
   gantryGroup.add(bannerFront);
-
-  // 5 Race Signal Light Pods beneath main gantry bridge
-  const signalPodGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 0.25, 12));
-  signalPodGeo.rotateX(Math.PI / 2);
-  [-3.2, -1.6, 0, 1.6, 3.2].forEach((sx) => {
-    const pod = new THREE.Mesh(signalPodGeo, gantryGlowMat);
-    pod.position.set(sx, 9.25, -0.92);
-    gantryGroup.add(pod);
-  });
   group.add(gantryGroup);
 
-  // Holographic Speed Arches along circuit (10 sculpted portals with stanchion bases)
+  // Holographic Speed Arches along circuit (10 sculpted portals with stanchion bases, instanced)
   const archCount = 10;
   const archFrameGeo = trackGeo(new THREE.TorusGeometry(halfWidth + 0.65, 0.26, 8, 28, Math.PI));
   const archInnerGeo = trackGeo(new THREE.TorusGeometry(halfWidth + 0.15, 0.11, 6, 28, Math.PI));
@@ -651,6 +912,8 @@ export function createTrack(
       roughness: 0.3,
     })
   );
+  const archFrameInst = new THREE.InstancedMesh(archFrameGeo, archFrameMat, archCount);
+  const archInnerInst = new THREE.InstancedMesh(archInnerGeo, gantryGlowMat, archCount);
   const archFootInst = new THREE.InstancedMesh(archFootGeo, archFootMat, archCount * 2);
   const orbitalGrandOuterGeo =
     courseId === 'orbital'
@@ -668,25 +931,32 @@ export function createTrack(
           })
         )
       : null;
+  const orbitalGrandCount = orbitalGrandOuterGeo ? Math.floor(archCount / 3) : 0;
+  const orbitalGrandInst =
+    orbitalGrandOuterGeo && orbitalGrandGoldMat && orbitalGrandCount > 0
+      ? new THREE.InstancedMesh(orbitalGrandOuterGeo, orbitalGrandGoldMat, orbitalGrandCount)
+      : null;
+  let grandArchIdx = 0;
 
   for (let a = 1; a <= archCount; a++) {
     const idx = Math.floor((a / (archCount + 1)) * SAMPLE_COUNT);
     const s = samples[idx];
-    const archLeft = s.right.clone().negate();
-    const mat4 = new THREE.Matrix4().makeBasis(archLeft, s.up, s.tangent);
+    _basisLeft.copy(s.right).negate();
+    _basisMat.makeBasis(_basisLeft, s.up, s.tangent);
 
-    const arch = new THREE.Mesh(archFrameGeo, archFrameMat);
-    arch.quaternion.setFromRotationMatrix(mat4);
-    arch.position.copy(s.position).addScaledVector(s.up, 0.2);
-    group.add(arch);
-
-    const innerArch = new THREE.Mesh(archInnerGeo, gantryGlowMat);
-    innerArch.quaternion.setFromRotationMatrix(mat4);
-    innerArch.position.copy(s.position).addScaledVector(s.up, 0.2);
-    group.add(innerArch);
-
-    stanchionDummy.quaternion.setFromRotationMatrix(mat4);
+    stanchionDummy.quaternion.setFromRotationMatrix(_basisMat);
     stanchionDummy.scale.set(1, 1, 1);
+    stanchionDummy.position.copy(s.position).addScaledVector(s.up, 0.2);
+    stanchionDummy.updateMatrix();
+    archFrameInst.setMatrixAt(a - 1, stanchionDummy.matrix);
+    archInnerInst.setMatrixAt(a - 1, stanchionDummy.matrix);
+
+    if (orbitalGrandInst && a % 3 === 0) {
+      stanchionDummy.position.copy(s.position).addScaledVector(s.up, 0.25);
+      stanchionDummy.updateMatrix();
+      orbitalGrandInst.setMatrixAt(grandArchIdx++, stanchionDummy.matrix);
+    }
+
     stanchionDummy.position
       .copy(s.position)
       .addScaledVector(s.right, -(halfWidth + 0.65))
@@ -700,19 +970,21 @@ export function createTrack(
       .addScaledVector(s.up, 0.9);
     stanchionDummy.updateMatrix();
     archFootInst.setMatrixAt((a - 1) * 2 + 1, stanchionDummy.matrix);
-
-    if (orbitalGrandOuterGeo && orbitalGrandGoldMat && a % 3 === 0) {
-      const grandArch = new THREE.Mesh(orbitalGrandOuterGeo, orbitalGrandGoldMat);
-      grandArch.quaternion.setFromRotationMatrix(mat4);
-      grandArch.position.copy(s.position).addScaledVector(s.up, 0.25);
-      group.add(grandArch);
-    }
   }
+  archFrameInst.instanceMatrix.needsUpdate = true;
+  archFrameInst.computeBoundingSphere();
+  archInnerInst.instanceMatrix.needsUpdate = true;
+  archInnerInst.computeBoundingSphere();
   archFootInst.instanceMatrix.needsUpdate = true;
   archFootInst.computeBoundingSphere();
-  group.add(archFootInst);
+  group.add(archFrameInst, archInnerInst, archFootInst);
+  if (orbitalGrandInst) {
+    orbitalGrandInst.instanceMatrix.needsUpdate = true;
+    orbitalGrandInst.computeBoundingSphere();
+    group.add(orbitalGrandInst);
+  }
 
-  // Boost Pads (16 glowing chevron accelerators with 3D glowing side guide rails)
+  // Boost Pads (16 glowing chevron accelerators with 3D glowing side guide rails, instanced)
   const boostPadSpecs = [
     { s: 0.08, lateral: 0.0 },
     { s: 0.11, lateral: -0.76 },
@@ -756,24 +1028,25 @@ export function createTrack(
       roughness: 0.2,
     })
   );
+  const bpInst = new THREE.InstancedMesh(bpGeo, bpMat, boostPadSpecs.length);
   const bpRailInst = new THREE.InstancedMesh(bpRailGeo, bpRailMat, boostPadSpecs.length * 2);
 
   boostPadSpecs.forEach((spec, bIdx) => {
     const idx = Math.floor(spec.s * SAMPLE_COUNT) % SAMPLE_COUNT;
     const s = samples[idx];
-    const padMesh = new THREE.Mesh(bpGeo, bpMat);
-    const padLeft = s.right.clone().negate();
-    const m4 = new THREE.Matrix4().makeBasis(padLeft, s.up, s.tangent);
+    _basisLeft.copy(s.right).negate();
+    _basisMat.makeBasis(_basisLeft, s.up, s.tangent);
     const latOffset = spec.lateral * (halfWidth - 2.6);
-    padMesh.quaternion.setFromRotationMatrix(m4);
-    padMesh.position
+
+    stanchionDummy.quaternion.setFromRotationMatrix(_basisMat);
+    stanchionDummy.scale.set(1, 1, 1);
+    stanchionDummy.position
       .copy(s.position)
       .addScaledVector(s.right, latOffset)
       .addScaledVector(s.up, 0.035);
-    group.add(padMesh);
+    stanchionDummy.updateMatrix();
+    bpInst.setMatrixAt(bIdx, stanchionDummy.matrix);
 
-    stanchionDummy.quaternion.setFromRotationMatrix(m4);
-    stanchionDummy.scale.set(1, 1, 1);
     stanchionDummy.position
       .copy(s.position)
       .addScaledVector(s.right, latOffset - 1.98)
@@ -793,12 +1066,13 @@ export function createTrack(
       lateral: latOffset,
       width: 3.8,
       length: 10.5,
-      mesh: padMesh,
     });
   });
+  bpInst.instanceMatrix.needsUpdate = true;
+  bpInst.computeBoundingSphere();
   bpRailInst.instanceMatrix.needsUpdate = true;
   bpRailInst.computeBoundingSphere();
-  group.add(bpRailInst);
+  group.add(bpInst, bpRailInst);
 
   // Aero Float Pads (9 per course across center & outer lanes, placed clear of quiz gates at 0.48 & 0.95)
   const floatPadSpecsByCourse: Record<CourseId, { s: number; lateral: number }[]> = {
@@ -885,26 +1159,27 @@ export function createTrack(
       roughness: 0.25,
     })
   );
+  const fpInst = new THREE.InstancedMesh(fpGeo, fpMat, floatPadSpecs.length);
   const fpPylonInst = new THREE.InstancedMesh(fpPylonGeo, fpPylonMat, floatPadSpecs.length * 2);
+  const fpHaloInst = new THREE.InstancedMesh(fpHaloGeo, fpGateMat, floatPadSpecs.length * 2);
 
   floatPadSpecs.forEach((spec, fIdx) => {
     const idx = Math.floor(spec.s * SAMPLE_COUNT) % SAMPLE_COUNT;
     const s = samples[idx];
-    const padLeft = s.right.clone().negate();
-    const m4 = new THREE.Matrix4().makeBasis(padLeft, s.up, s.tangent);
+    _basisLeft.copy(s.right).negate();
+    _basisMat.makeBasis(_basisLeft, s.up, s.tangent);
     const latOffset = spec.lateral * (halfWidth - 2.8);
 
-    const padMesh = new THREE.Mesh(fpGeo, fpMat);
-    padMesh.quaternion.setFromRotationMatrix(m4);
-    padMesh.position
+    stanchionDummy.quaternion.setFromRotationMatrix(_basisMat);
+    stanchionDummy.scale.set(1, 1, 1);
+    stanchionDummy.position
       .copy(s.position)
       .addScaledVector(s.right, latOffset)
       .addScaledVector(s.up, 0.04);
-    group.add(padMesh);
+    stanchionDummy.updateMatrix();
+    fpInst.setMatrixAt(fIdx, stanchionDummy.matrix);
 
     // Side teal updraft emitter rails
-    stanchionDummy.quaternion.setFromRotationMatrix(m4);
-    stanchionDummy.scale.set(1, 1, 1);
     stanchionDummy.position
       .copy(s.position)
       .addScaledVector(s.right, latOffset - 2.3)
@@ -920,15 +1195,14 @@ export function createTrack(
     fpPylonInst.setMatrixAt(fIdx * 2 + 1, stanchionDummy.matrix);
 
     // Twin staggered floating holographic updraft arches above the pad
-    [-2.4, 2.4].forEach((zOff) => {
-      const gateHalo = new THREE.Mesh(fpHaloGeo, fpGateMat);
-      gateHalo.quaternion.setFromRotationMatrix(m4);
-      gateHalo.position
+    [-2.4, 2.4].forEach((zOff, hIdx) => {
+      stanchionDummy.position
         .copy(s.position)
         .addScaledVector(s.right, latOffset)
         .addScaledVector(s.tangent, zOff)
         .addScaledVector(s.up, 0.35);
-      group.add(gateHalo);
+      stanchionDummy.updateMatrix();
+      fpHaloInst.setMatrixAt(fIdx * 2 + hIdx, stanchionDummy.matrix);
     });
 
     floatPads.push({
@@ -936,12 +1210,15 @@ export function createTrack(
       lateral: latOffset,
       width: 4.4,
       length: 11.2,
-      mesh: padMesh,
     });
   });
+  fpInst.instanceMatrix.needsUpdate = true;
+  fpInst.computeBoundingSphere();
   fpPylonInst.instanceMatrix.needsUpdate = true;
   fpPylonInst.computeBoundingSphere();
-  group.add(fpPylonInst);
+  fpHaloInst.instanceMatrix.needsUpdate = true;
+  fpHaloInst.computeBoundingSphere();
+  group.add(fpInst, fpPylonInst, fpHaloInst);
 
   // Track Support Pylons (skip floating pylons for Sky City so skyway feels suspended in air!)
   const dummy = new THREE.Object3D();
@@ -955,19 +1232,21 @@ export function createTrack(
           : -40;
 
   if (courseId !== 'skycity') {
-    const pylonCount = 64;
-    const pylonGeo = trackGeo(new THREE.BoxGeometry(3.2, 1, 3.2));
+    const pylonCount = isDetailedCourse ? 72 : 64;
+    const pylonGeo = trackGeo(
+      isDetailedCourse ? buildSculptedPylonGeometry() : new THREE.BoxGeometry(3.2, 1, 3.2)
+    );
     const pylonMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: courseId === 'lunar' ? 0x293040 : courseId === 'oceanic' ? 0x0b2538 : 0x0f172a,
-        metalness: 0.7,
-        roughness: 0.45,
+        metalness: 0.72,
+        roughness: 0.42,
       })
     );
     const pylonInstanced = new THREE.InstancedMesh(pylonGeo, pylonMat, pylonCount);
     for (let i = 0; i < pylonCount; i++) {
       const s = samples[Math.floor((i / pylonCount) * SAMPLE_COUNT)];
-      const topY = s.position.y - 1.4;
+      const topY = s.position.y - 1.5;
       const height = Math.max(2, topY - FLOOR_Y);
       dummy.position.set(s.position.x, FLOOR_Y + height / 2, s.position.z);
       dummy.rotation.set(0, Math.atan2(s.tangent.x, s.tangent.z), 0);
@@ -979,22 +1258,24 @@ export function createTrack(
     pylonInstanced.computeBoundingSphere();
     group.add(pylonInstanced);
   } else {
-    // Anti-gravity thruster pods underneath Sky City track every ~60m
-    const podCount = 48;
-    const podGeo = trackGeo(new THREE.CylinderGeometry(2.6, 1.4, 1.4, 12));
+    // Anti-gravity thruster pods underneath Sky City track
+    const podCount = isDetailedCourse ? 56 : 48;
+    const podGeo = trackGeo(
+      isDetailedCourse ? buildSkycityPodGeometry() : new THREE.CylinderGeometry(2.6, 1.4, 1.4, 12)
+    );
     const podMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x1e1b4b,
         emissive: 0x9333ea,
         emissiveIntensity: 1.5,
-        metalness: 0.6,
-        roughness: 0.3,
+        metalness: 0.65,
+        roughness: 0.28,
       })
     );
     const podInst = new THREE.InstancedMesh(podGeo, podMat, podCount);
     for (let i = 0; i < podCount; i++) {
       const s = samples[Math.floor((i / podCount) * SAMPLE_COUNT)];
-      dummy.position.set(s.position.x, s.position.y - 2.3, s.position.z);
+      dummy.position.set(s.position.x, s.position.y - 2.4, s.position.z);
       dummy.rotation.set(0, Math.atan2(s.tangent.x, s.tangent.z), 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
@@ -1016,687 +1297,79 @@ export function createTrack(
   }[] = [];
   let orbitalMainRing: THREE.Mesh | null = null;
   let orbitalSecondaryHalo: THREE.Mesh | null = null;
+  let oceanTurbineRotorInst: THREE.InstancedMesh | null = null;
+  let oceanTurbineTransforms: TurbineBladeTransform[] = [];
 
-  // Course-Specific Environment World Builder
+  const sceneryCtx: SceneryBuildContext = {
+    group,
+    samples,
+    centerX,
+    centerZ,
+    floorY: FLOOR_Y,
+    textures,
+    trackGeo,
+    trackMat,
+    animatedReactorRings,
+    animatedRadarDishes,
+    animatedSkyIslands,
+    onOrbitalRings: (mainRing, secondaryHalo) => {
+      orbitalMainRing = mainRing;
+      orbitalSecondaryHalo = secondaryHalo;
+    },
+    onOceanTurbines: (inst, transforms) => {
+      oceanTurbineRotorInst = inst;
+      oceanTurbineTransforms = transforms;
+    },
+  };
+
+  if (isDetailedCourse) {
+    buildCourseRoadDetails(courseId, halfWidth, courseSpec.railEmissive, sceneryCtx);
+  }
+
   if (courseId === 'oceanic') {
-    // 1. Expansive Ocean Surface Plane
-    const oceanGeo = trackGeo(new THREE.PlaneGeometry(7600, 7600));
-    oceanGeo.rotateX(-Math.PI / 2);
-    const oceanMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: textures.oceanSurfaceTexture,
-        roughness: 0.22,
-        metalness: 0.55,
-      })
-    );
-    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-    oceanMesh.position.set(centerX, FLOOR_Y, centerZ);
-    group.add(oceanMesh);
-
-    // 2. Offshore Marine City Towers (InstancedMesh)
-    const towerCount = 110;
-    const towerGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
-    const towerMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x0a2538,
-        emissiveMap: textures.buildingEmissive,
-        emissive: new THREE.Color(0x5eead4),
-        emissiveIntensity: 0.9,
-        metalness: 0.55,
-        roughness: 0.45,
-      })
-    );
-    const towerInst = new THREE.InstancedMesh(towerGeo, towerMat, towerCount);
-    const tint = new THREE.Color();
-    let placed = 0;
-    let attempt = 0;
-    while (placed < towerCount && attempt < 1100) {
-      attempt++;
-      const angle = ((attempt * 137.508) % 360) * (Math.PI / 180);
-      const dist = 160 + ((attempt * 97) % 1350);
-      const tx = centerX + Math.cos(angle) * dist;
-      const tz = centerZ + Math.sin(angle) * dist;
-      if (!isClearOfTrack(tx, tz, samples, 54)) continue;
-
-      const w = 22 + ((attempt * 23) % 36);
-      const d = 22 + ((attempt * 31) % 36);
-      const h = 55 + ((attempt * 79) % 175);
-      dummy.position.set(tx, FLOOR_Y + h / 2, tz);
-      dummy.rotation.set(0, ((attempt * 13) % 4) * (Math.PI / 2), 0);
-      dummy.scale.set(w, h, d);
-      dummy.updateMatrix();
-      towerInst.setMatrixAt(placed, dummy.matrix);
-
-      const shade = 0.72 + (attempt % 5) * 0.07;
-      tint.setRGB(shade * 0.7, shade * 1.0, shade * 1.05);
-      towerInst.setColorAt(placed, tint);
-      placed++;
-    }
-    towerInst.count = placed;
-    towerInst.instanceMatrix.needsUpdate = true;
-    if (towerInst.instanceColor) towerInst.instanceColor.needsUpdate = true;
-    towerInst.computeBoundingSphere();
-    group.add(towerInst);
-
-    // 3. Composite Multi-Part Offshore Power Plant Complexes (6 facilities)
-    const plantBaseGeo = trackGeo(new THREE.CylinderGeometry(28, 34, 16, 16));
-    const plantDomeGeo = trackGeo(new THREE.SphereGeometry(18, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2));
-    const plantCoreRingGeo = trackGeo(new THREE.TorusGeometry(22, 1.8, 10, 28));
-    plantCoreRingGeo.rotateX(Math.PI / 2);
-    const plantSpireGeo = trackGeo(new THREE.CylinderGeometry(2.2, 4.5, 58, 10));
-
-    const plantShellMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x163246, metalness: 0.75, roughness: 0.3 })
-    );
-    const plantReactorMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xf59e0b,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 2.1,
-        roughness: 0.2,
-      })
-    );
-    const plantAquaGlowMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x2dd4bf,
-        emissive: 0x14b8a6,
-        emissiveIntensity: 1.7,
-        roughness: 0.25,
-      })
-    );
-
-    const plantSpots = [
-      [centerX + 180, centerZ - 260],
-      [centerX - 240, centerZ + 180],
-      [centerX + 460, centerZ + 280],
-      [centerX - 420, centerZ - 420],
-      [centerX + 680, centerZ - 180],
-      [centerX + 60, centerZ + 520],
-    ];
-    for (const [px, pz] of plantSpots) {
-      if (!isClearOfTrack(px, pz, samples, 68)) continue;
-      const plant = new THREE.Group();
-      plant.position.set(px, FLOOR_Y, pz);
-
-      const base = new THREE.Mesh(plantBaseGeo, plantShellMat);
-      base.position.y = 8;
-      plant.add(base);
-
-      const dome = new THREE.Mesh(plantDomeGeo, plantAquaGlowMat);
-      dome.position.y = 16;
-      plant.add(dome);
-
-      const ring = new THREE.Mesh(plantCoreRingGeo, plantReactorMat);
-      ring.position.y = 22;
-      plant.add(ring);
-      animatedReactorRings.push(ring);
-
-      const spire = new THREE.Mesh(plantSpireGeo, plantShellMat);
-      spire.position.y = 44;
-      plant.add(spire);
-
-      const beacon = new THREE.Mesh(plantCoreRingGeo, plantReactorMat);
-      beacon.scale.setScalar(0.28);
-      beacon.position.y = 70;
-      plant.add(beacon);
-      animatedReactorRings.push(beacon);
-
-      group.add(plant);
+    if (isDetailedCourse) {
+      buildOceanicCityScenery(sceneryCtx);
+    } else {
+      buildLightweightOceanicScenery(sceneryCtx);
     }
   } else if (courseId === 'lunar') {
-    // 1. Lunar Regolith Surface Basin
-    const lunarGeo = trackGeo(new THREE.PlaneGeometry(7600, 7600));
-    lunarGeo.rotateX(-Math.PI / 2);
-    const lunarMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: textures.lunarSurfaceTexture,
-        roughness: 0.92,
-        metalness: 0.06,
-      })
-    );
-    const lunarMesh = new THREE.Mesh(lunarGeo, lunarMat);
-    lunarMesh.position.set(centerX, FLOOR_Y, centerZ);
-    group.add(lunarMesh);
-
-    // 2. Starfield Dome & Blue Earth in Lunar Sky
-    const starCount = 900;
-    const starPos = new Float32Array(starCount * 3);
-    for (let i = 0; i < starCount; i++) {
-      const theta = ((i * 137.508) % 360) * (Math.PI / 180);
-      const phi = (((i * 73) % 75) + 8) * (Math.PI / 180);
-      const rad = 1850;
-      starPos[i * 3] = centerX + rad * Math.cos(phi) * Math.cos(theta);
-      starPos[i * 3 + 1] = rad * Math.sin(phi);
-      starPos[i * 3 + 2] = centerZ + rad * Math.cos(phi) * Math.sin(theta);
+    if (isDetailedCourse) {
+      buildLunarFrontierScenery(sceneryCtx);
+    } else {
+      buildLightweightLunarScenery(sceneryCtx);
     }
-    const starGeo = trackGeo(new THREE.BufferGeometry());
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    const starMat = trackMat(
-      new THREE.PointsMaterial({ color: 0xe2e8f0, size: 4.5, sizeAttenuation: true })
-    );
-    group.add(new THREE.Points(starGeo, starMat));
-
-    const earthGroup = new THREE.Group();
-    earthGroup.position.set(centerX + 520, 420, centerZ - 1450);
-    const earthSphere = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(125, 28, 24)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: 0x1d4ed8,
-          emissive: 0x0284c7,
-          emissiveIntensity: 0.65,
-          roughness: 0.55,
-        })
-      )
-    );
-    const earthHalo = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(134, 24, 20)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
-          transparent: true,
-          opacity: 0.22,
-          side: THREE.BackSide,
-        })
-      )
-    );
-    earthGroup.add(earthSphere);
-    earthGroup.add(earthHalo);
-    group.add(earthGroup);
-
-    // 3. Geodesic Lunar Bio-Domes & Parabolic Comms Arrays (Composite 3D Structures)
-    const domeBaseGeo = trackGeo(new THREE.CylinderGeometry(32, 36, 8, 20));
-    const domeGlassGeo = trackGeo(new THREE.IcosahedronGeometry(26, 2));
-    const domeRingGeo = trackGeo(new THREE.TorusGeometry(30, 1.2, 8, 28));
-    domeRingGeo.rotateX(Math.PI / 2);
-    const radarMastGeo = trackGeo(new THREE.CylinderGeometry(2.2, 3.6, 48, 8));
-    const radarDishGeo = trackGeo(new THREE.SphereGeometry(14, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.38));
-
-    const titaniumMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.72, roughness: 0.35 })
-    );
-    const bioGlassMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0369a1,
-        emissiveIntensity: 0.55,
-        roughness: 0.18,
-        metalness: 0.25,
-        wireframe: true,
-      })
-    );
-    const baseAmberMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xf97316,
-        emissive: 0xea580c,
-        emissiveIntensity: 1.9,
-        roughness: 0.3,
-      })
-    );
-
-    const baseLocations = [
-      [centerX - 180, centerZ - 260],
-      [centerX - 420, centerZ + 120],
-      [centerX - 240, centerZ + 480],
-      [centerX + 260, centerZ - 420],
-      [centerX - 640, centerZ - 520],
-      [centerX - 680, centerZ + 380],
-      [centerX + 220, centerZ + 220],
-    ];
-    for (let bIdx = 0; bIdx < baseLocations.length; bIdx++) {
-      const [bx, bz] = baseLocations[bIdx];
-      if (!isClearOfTrack(bx, bz, samples, 72)) continue;
-      const base = new THREE.Group();
-      base.position.set(bx, FLOOR_Y, bz);
-
-      const pad = new THREE.Mesh(domeBaseGeo, titaniumMat);
-      pad.position.y = 4;
-      base.add(pad);
-
-      const ring = new THREE.Mesh(domeRingGeo, baseAmberMat);
-      ring.position.y = 8;
-      base.add(ring);
-
-      const dome = new THREE.Mesh(domeGlassGeo, bioGlassMat);
-      dome.position.y = 8;
-      base.add(dome);
-
-      const coreTower = new THREE.Mesh(radarMastGeo, titaniumMat);
-      coreTower.position.set(22, 24, -12);
-      base.add(coreTower);
-
-      const dish = new THREE.Mesh(radarDishGeo, titaniumMat);
-      dish.position.set(22, 48, -12);
-      dish.rotation.x = Math.PI * 0.68;
-      base.add(dish);
-      animatedRadarDishes.push({ mesh: dish, phase: bIdx * 1.35 });
-
-      group.add(base);
-    }
-
-    // 4. Crater Rim Boulders & Solar Array Wings (InstancedMesh)
-    const solarCount = 96;
-    const solarGeo = trackGeo(new THREE.BoxGeometry(16, 0.8, 9));
-    const solarMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x0f172a,
-        emissive: 0x1d4ed8,
-        emissiveIntensity: 0.45,
-        metalness: 0.85,
-        roughness: 0.15,
-      })
-    );
-    const solarInst = new THREE.InstancedMesh(solarGeo, solarMat, solarCount);
-    let placed = 0;
-    let attempt = 0;
-    while (placed < solarCount && attempt < 950) {
-      attempt++;
-      const angle = ((attempt * 137.508) % 360) * (Math.PI / 180);
-      const dist = 140 + ((attempt * 89) % 1300);
-      const sx = centerX + Math.cos(angle) * dist;
-      const sz = centerZ + Math.sin(angle) * dist;
-      if (!isClearOfTrack(sx, sz, samples, 48)) continue;
-
-      dummy.position.set(sx, FLOOR_Y + 6, sz);
-      dummy.rotation.set(0.38, angle, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      solarInst.setMatrixAt(placed, dummy.matrix);
-      placed++;
-    }
-    solarInst.count = placed;
-    solarInst.instanceMatrix.needsUpdate = true;
-    solarInst.computeBoundingSphere();
-    group.add(solarInst);
-
-    // 5. Rugged Lunar Basalt Crater Rim Outcrops (InstancedMesh)
-    const rockCount = 56;
-    const rockGeo = trackGeo(new THREE.DodecahedronGeometry(1, 0));
-    const rockMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x2b3242,
-        roughness: 0.94,
-        metalness: 0.08,
-        flatShading: true,
-      })
-    );
-    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
-    let rocksPlaced = 0;
-    let rockAttempt = 0;
-    while (rocksPlaced < rockCount && rockAttempt < 800) {
-      rockAttempt++;
-      const angle = ((rockAttempt * 222.49) % 360) * (Math.PI / 180);
-      const dist = 165 + ((rockAttempt * 113) % 1380);
-      const rx = centerX + Math.cos(angle) * dist;
-      const rz = centerZ + Math.sin(angle) * dist;
-      if (!isClearOfTrack(rx, rz, samples, 52)) continue;
-
-      const rad = 11 + ((rockAttempt * 17) % 24);
-      const ryScale = rad * (0.42 + ((rockAttempt * 7) % 5) * 0.08);
-      dummy.position.set(rx, FLOOR_Y + ryScale * 0.35, rz);
-      dummy.rotation.set(
-        ((rockAttempt * 19) % 10) * 0.08,
-        angle,
-        ((rockAttempt * 11) % 10) * 0.08
-      );
-      dummy.scale.set(rad * 1.25, ryScale, rad * 0.95);
-      dummy.updateMatrix();
-      rockInst.setMatrixAt(rocksPlaced, dummy.matrix);
-      rocksPlaced++;
-    }
-    rockInst.count = rocksPlaced;
-    rockInst.instanceMatrix.needsUpdate = true;
-    rockInst.computeBoundingSphere();
-    group.add(rockInst);
   } else if (courseId === 'skycity') {
-    // 1. Dual Cloud-Sea Atmospheric Horizon
-    const cloudGeo = trackGeo(new THREE.PlaneGeometry(7600, 7600));
-    cloudGeo.rotateX(-Math.PI / 2);
-    const cloudMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: textures.skyCloudsTexture,
-        emissiveMap: textures.skyCloudsTexture,
-        emissive: new THREE.Color(0x7e22ce),
-        emissiveIntensity: 0.45,
-        roughness: 0.85,
-        metalness: 0.1,
-      })
-    );
-    const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
-    cloudMesh.position.set(centerX, FLOOR_Y, centerZ);
-    group.add(cloudMesh);
-
-    // 2. Floating Sky Citadel Towers & Anti-Grav Islands (Instanced + Composite Islands)
-    const islandCount = 95;
-    const spireGeo = trackGeo(new THREE.CylinderGeometry(0.45, 0.72, 1, 8));
-    const spireMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x1e1b4b,
-        emissiveMap: textures.buildingEmissive,
-        emissive: new THREE.Color(0xc084fc),
-        emissiveIntensity: 0.95,
-        metalness: 0.65,
-        roughness: 0.35,
-      })
-    );
-    const spireInst = new THREE.InstancedMesh(spireGeo, spireMat, islandCount);
-    const tint = new THREE.Color();
-    let placed = 0;
-    let attempt = 0;
-    while (placed < islandCount && attempt < 1050) {
-      attempt++;
-      const angle = ((attempt * 137.508) % 360) * (Math.PI / 180);
-      const dist = 150 + ((attempt * 101) % 1300);
-      const fx = centerX + Math.cos(angle) * dist;
-      const fz = centerZ + Math.sin(angle) * dist;
-      if (!isClearOfTrack(fx, fz, samples, 54)) continue;
-
-      const rad = 18 + ((attempt * 19) % 24);
-      const h = 75 + ((attempt * 67) % 190);
-      const baseAlt = -18 + ((attempt * 29) % 42);
-      dummy.position.set(fx, baseAlt + h / 2, fz);
-      dummy.rotation.set(0, ((attempt * 23) % 6) * (Math.PI / 3), 0);
-      dummy.scale.set(rad, h, rad);
-      dummy.updateMatrix();
-      spireInst.setMatrixAt(placed, dummy.matrix);
-
-      const shade = 0.78 + (attempt % 4) * 0.08;
-      tint.setRGB(shade * 0.95, shade * 0.85, shade * 1.15);
-      spireInst.setColorAt(placed, tint);
-      placed++;
-    }
-    spireInst.count = placed;
-    spireInst.instanceMatrix.needsUpdate = true;
-    if (spireInst.instanceColor) spireInst.instanceColor.needsUpdate = true;
-    spireInst.computeBoundingSphere();
-    group.add(spireInst);
-
-    // 3. Composite Floating Citadel Platforms with Anti-Grav Halo Rings (8 hero landmarks)
-    const hullGeo = trackGeo(new THREE.ConeGeometry(28, 36, 8));
-    hullGeo.rotateX(Math.PI);
-    const deckTopGeo = trackGeo(new THREE.CylinderGeometry(28, 28, 6, 8));
-    const thrusterHaloGeo = trackGeo(new THREE.TorusGeometry(22, 1.8, 10, 28));
-    thrusterHaloGeo.rotateX(Math.PI / 2);
-    const crystalSpireGeo = trackGeo(new THREE.ConeGeometry(10, 68, 6));
-
-    const citadelMetalMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x312e81, metalness: 0.75, roughness: 0.25 })
-    );
-    const haloCyanMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x22d3ee,
-        emissive: 0x06b6d4,
-        emissiveIntensity: 2.2,
-        roughness: 0.2,
-      })
-    );
-    const spireVioletMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xe9d5ff,
-        emissive: 0xa855f7,
-        emissiveIntensity: 1.5,
-        metalness: 0.5,
-        roughness: 0.25,
-      })
-    );
-
-    const citadelCoords = [
-      [centerX + 260, centerZ - 320, 28],
-      [centerX - 280, centerZ - 160, 36],
-      [centerX + 120, centerZ + 180, 24],
-      [centerX - 180, centerZ + 380, 34],
-      [centerX + 420, centerZ + 60, 40],
-      [centerX - 480, centerZ - 480, 30],
-    ];
-    for (let cIdx = 0; cIdx < citadelCoords.length; cIdx++) {
-      const [cx, cz, cy] = citadelCoords[cIdx];
-      if (!isClearOfTrack(cx, cz, samples, 72)) continue;
-      const island = new THREE.Group();
-      island.position.set(cx, cy, cz);
-
-      const underHull = new THREE.Mesh(hullGeo, citadelMetalMat);
-      underHull.position.y = -18;
-      island.add(underHull);
-
-      const platform = new THREE.Mesh(deckTopGeo, citadelMetalMat);
-      platform.position.y = 3;
-      island.add(platform);
-
-      const halo = new THREE.Mesh(thrusterHaloGeo, haloCyanMat);
-      halo.position.y = -4;
-      island.add(halo);
-
-      const spire = new THREE.Mesh(crystalSpireGeo, spireVioletMat);
-      spire.position.y = 40;
-      island.add(spire);
-
-      animatedSkyIslands.push({
-        group: island,
-        baseY: cy,
-        halo,
-        phase: cIdx * 1.15,
-      });
-
-      group.add(island);
+    if (isDetailedCourse) {
+      buildSkyCityScenery(sceneryCtx);
+    } else {
+      buildLightweightSkyCityScenery(sceneryCtx);
     }
   } else {
-    // 'orbital' — Grand Championship Cyber-Metropolis + Orbital Ring Nexus
-    const basinGeo = trackGeo(new THREE.PlaneGeometry(7600, 7600));
-    basinGeo.rotateX(-Math.PI / 2);
-    const basinMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: textures.groundGridTexture,
-        roughness: 0.78,
-        metalness: 0.3,
-      })
-    );
-    const basinMesh = new THREE.Mesh(basinGeo, basinMat);
-    basinMesh.position.set(centerX, FLOOR_Y, centerZ);
-    group.add(basinMesh);
-
-    // 1. High-Altitude Orbital Starfield Dome
-    const starCount = 850;
-    const starPos = new Float32Array(starCount * 3);
-    for (let i = 0; i < starCount; i++) {
-      const theta = ((i * 137.508) % 360) * (Math.PI / 180);
-      const phi = (((i * 73) % 72) + 12) * (Math.PI / 180);
-      const rad = 1950;
-      starPos[i * 3] = centerX + rad * Math.cos(phi) * Math.cos(theta);
-      starPos[i * 3 + 1] = rad * Math.sin(phi);
-      starPos[i * 3 + 2] = centerZ + rad * Math.cos(phi) * Math.sin(theta);
-    }
-    const starGeo = trackGeo(new THREE.BufferGeometry());
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    const starMat = trackMat(
-      new THREE.PointsMaterial({ color: 0xbae6fd, size: 4.2, sizeAttenuation: true })
-    );
-    group.add(new THREE.Points(starGeo, starMat));
-
-    // 2. Colossal Stratospheric Orbital Ring Station & Relay Halo arching across the sky
-    const ringSteelMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        metalness: 0.85,
-        roughness: 0.25,
-      })
-    );
-    const ringCyanMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x22d3ee,
-        emissive: 0x06b6d4,
-        emissiveIntensity: 2.1,
-        roughness: 0.2,
-      })
-    );
-    const ringGoldMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xfbbf24,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 1.8,
-        roughness: 0.22,
-      })
-    );
-
-    const megaRingGroup = new THREE.Group();
-    megaRingGroup.position.set(centerX, -180, centerZ - 120);
-    megaRingGroup.rotation.set(Math.PI * 0.36, 0.24, -0.18);
-    const outerSteelRing = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(1280, 14, 12, 72)),
-      ringSteelMat
-    );
-    const innerGlowRing = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(1260, 5.5, 10, 72)),
-      ringCyanMat
-    );
-    const secondaryHalo = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(960, 4.5, 10, 64)),
-      ringGoldMat
-    );
-    secondaryHalo.rotation.set(0.32, -0.45, 0.2);
-    orbitalMainRing = innerGlowRing;
-    orbitalSecondaryHalo = secondaryHalo;
-    megaRingGroup.add(outerSteelRing, innerGlowRing, secondaryHalo);
-    group.add(megaRingGroup);
-
-    // 3. Metropolis Skyscrapers + Glowing Rooftop Crowns (InstancedMesh)
-    const towerCount = 150;
-    const towerGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
-    const towerMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x0a1120,
-        emissiveMap: textures.buildingEmissive,
-        emissive: new THREE.Color(0x94a3b8),
-        emissiveIntensity: 0.92,
-        metalness: 0.6,
-        roughness: 0.45,
-      })
-    );
-    const crownGeo = trackGeo(new THREE.BoxGeometry(1.04, 2.8, 1.04));
-    const crownMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x06b6d4,
-        emissiveIntensity: 1.85,
-        roughness: 0.2,
-      })
-    );
-    const towerInstanced = new THREE.InstancedMesh(towerGeo, towerMat, towerCount);
-    const crownInstanced = new THREE.InstancedMesh(crownGeo, crownMat, towerCount);
-    const tintColor = new THREE.Color();
-    const crownColor = new THREE.Color();
-    let placed = 0;
-    let attempt = 0;
-    while (placed < towerCount && attempt < 1200) {
-      attempt++;
-      const angle = ((attempt * 137.508) % 360) * (Math.PI / 180);
-      const dist = 120 + ((attempt * 97) % 1380);
-      const tx = centerX + Math.cos(angle) * dist;
-      const tz = centerZ + Math.sin(angle) * dist;
-
-      if (!isClearOfTrack(tx, tz, samples, 48)) continue;
-
-      const w = 24 + ((attempt * 23) % 42);
-      const d = 24 + ((attempt * 31) % 42);
-      const h = 80 + ((attempt * 83) % 230);
-      const rotY = ((attempt * 13) % 4) * (Math.PI / 2);
-
-      dummy.position.set(tx, FLOOR_Y + h / 2, tz);
-      dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(w, h, d);
-      dummy.updateMatrix();
-      towerInstanced.setMatrixAt(placed, dummy.matrix);
-
-      dummy.position.set(tx, FLOOR_Y + h + 1.4, tz);
-      dummy.scale.set(w, 1, d);
-      dummy.updateMatrix();
-      crownInstanced.setMatrixAt(placed, dummy.matrix);
-
-      const shade = 0.72 + (attempt % 5) * 0.08;
-      tintColor.setRGB(shade * 0.85, shade * 0.98, shade * 1.15);
-      towerInstanced.setColorAt(placed, tintColor);
-
-      if (attempt % 4 === 0) {
-        crownColor.setHex(0xfbbf24);
-      } else if (attempt % 3 === 0) {
-        crownColor.setHex(0xa855f7);
-      } else {
-        crownColor.setHex(0x22d3ee);
-      }
-      crownInstanced.setColorAt(placed, crownColor);
-      placed++;
-    }
-    towerInstanced.count = placed;
-    towerInstanced.instanceMatrix.needsUpdate = true;
-    if (towerInstanced.instanceColor) towerInstanced.instanceColor.needsUpdate = true;
-    towerInstanced.computeBoundingSphere();
-    group.add(towerInstanced);
-
-    crownInstanced.count = placed;
-    crownInstanced.instanceMatrix.needsUpdate = true;
-    if (crownInstanced.instanceColor) crownInstanced.instanceColor.needsUpdate = true;
-    crownInstanced.computeBoundingSphere();
-    group.add(crownInstanced);
-
-    // 4. Grand Category Nexus Citadels (Uniting Teal, Orange, Violet & Champion Gold beacons)
-    const nexusBaseGeo = trackGeo(new THREE.CylinderGeometry(30, 38, 22, 8));
-    const nexusShaftGeo = trackGeo(new THREE.CylinderGeometry(11, 20, 150, 8));
-    const nexusNeedleGeo = trackGeo(new THREE.CylinderGeometry(1.4, 4.5, 95, 8));
-    const nexusRingGeo = trackGeo(new THREE.TorusGeometry(26, 2.0, 10, 28));
-    nexusRingGeo.rotateX(Math.PI / 2);
-
-    const nexusMetalMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x162238, metalness: 0.78, roughness: 0.25 })
-    );
-    const domainColors = [0x06b6d4, 0x14b8a6, 0xf97316, 0xa855f7];
-    const domainMats = domainColors.map((col) =>
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: col,
-          emissive: col,
-          emissiveIntensity: 2.1,
-          roughness: 0.2,
-        })
-      )
-    );
-
-    const nexusSpots: [number, number, number][] = [
-      [centerX + 40, centerZ - 140, 0],
-      [centerX - 380, centerZ - 420, 1],
-      [centerX + 340, centerZ + 220, 2],
-      [centerX - 360, centerZ + 380, 3],
-      [centerX + 420, centerZ - 320, 0],
-      [centerX - 140, centerZ + 620, 1],
-    ];
-    for (const [nx, nz, colorIdx] of nexusSpots) {
-      if (!isClearOfTrack(nx, nz, samples, 76)) continue;
-      const nexus = new THREE.Group();
-      nexus.position.set(nx, FLOOR_Y, nz);
-
-      const base = new THREE.Mesh(nexusBaseGeo, nexusMetalMat);
-      base.position.y = 11;
-      nexus.add(base);
-
-      const shaft = new THREE.Mesh(nexusShaftGeo, nexusMetalMat);
-      shaft.position.y = 95;
-      nexus.add(shaft);
-
-      const accentMat = domainMats[colorIdx % domainMats.length];
-      const lowerRing = new THREE.Mesh(nexusRingGeo, accentMat);
-      lowerRing.position.y = 65;
-      nexus.add(lowerRing);
-
-      const upperRing = new THREE.Mesh(nexusRingGeo, ringGoldMat);
-      upperRing.scale.setScalar(0.75);
-      upperRing.position.y = 138;
-      nexus.add(upperRing);
-
-      const needle = new THREE.Mesh(nexusNeedleGeo, accentMat);
-      needle.position.y = 212;
-      nexus.add(needle);
-
-      group.add(nexus);
+    if (isDetailedCourse) {
+      buildOrbitalCityScenery(sceneryCtx);
+    } else {
+      buildLightweightOrbitalScenery(sceneryCtx);
     }
   }
+
+  // Freeze world matrix auto-updates for static track & scenery meshes (excluding animated landmarks)
+  const animatedObjects = new Set<THREE.Object3D>();
+  for (const ring of animatedReactorRings) animatedObjects.add(ring);
+  for (const entry of animatedRadarDishes) animatedObjects.add(entry.mesh);
+  for (const isl of animatedSkyIslands) {
+    animatedObjects.add(isl.group);
+    isl.group.traverse((child) => animatedObjects.add(child));
+  }
+  if (orbitalMainRing) animatedObjects.add(orbitalMainRing);
+  if (orbitalSecondaryHalo) animatedObjects.add(orbitalSecondaryHalo);
+  if (oceanTurbineRotorInst) animatedObjects.add(oceanTurbineRotorInst);
+
+  group.updateMatrixWorld(true);
+  group.traverse((obj) => {
+    if (obj !== group && !animatedObjects.has(obj)) {
+      obj.matrixAutoUpdate = false;
+    }
+  });
 
   // Compute normalized 2D minimap coordinates
   let minX = Infinity;
@@ -1783,8 +1456,24 @@ export function createTrack(
     if (courseId === 'oceanic') {
       textures.oceanSurfaceTexture.offset.x =
         (((textures.oceanSurfaceTexture.offset.x + dt * 0.014) % 1) + 1) % 1;
+      textures.oceanBumpTexture.offset.x = textures.oceanSurfaceTexture.offset.x;
       for (const ring of animatedReactorRings) {
         ring.rotation.y += dt * 0.45;
+      }
+      if (oceanTurbineRotorInst && oceanTurbineTransforms.length > 0) {
+        for (let i = 0; i < oceanTurbineTransforms.length; i++) {
+          const ts = oceanTurbineTransforms[i];
+          _turbDummy.position.set(
+            ts.x + Math.sin(ts.yaw) * 5.2 * ts.scale,
+            ts.y + 65 * ts.scale,
+            ts.z + Math.cos(ts.yaw) * 5.2 * ts.scale
+          );
+          _turbDummy.rotation.set(0, ts.yaw, ts.phase + elapsed * 1.35);
+          _turbDummy.scale.setScalar(ts.scale);
+          _turbDummy.updateMatrix();
+          oceanTurbineRotorInst.setMatrixAt(i, _turbDummy.matrix);
+        }
+        oceanTurbineRotorInst.instanceMatrix.needsUpdate = true;
       }
     } else if (courseId === 'lunar') {
       for (const entry of animatedRadarDishes) {

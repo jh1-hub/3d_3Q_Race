@@ -2,7 +2,9 @@ import { quizCategories } from '../data/quizData';
 
 export type MachineId = 'valkyrie' | 'tempest' | 'phantom';
 
-export type PlayerModelDetail = 'ultra' | 'standard';
+export type PlayerModelDetail = 'hero' | 'ultra' | 'standard';
+
+export type CourseDetailLevel = 'detailed' | 'standard';
 
 export type ChassisStyle = 'valkyrie' | 'tempest' | 'phantom' | 'solaris' | 'crimson' | 'titan';
 

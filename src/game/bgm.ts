@@ -163,17 +163,25 @@ export class BgmManager {
         // Ignore cache read error and fall back to network
       }
     }
-    const res = await fetch(encoded);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    if (typeof caches !== 'undefined') {
-      try {
-        const cache = await caches.open('bgm-assets-cache');
-        await cache.put(encoded, res.clone());
-      } catch {
-        // Ignore cache write error
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? window.setTimeout(() => controller.abort(), 10000) : null;
+    try {
+      const res = await fetch(encoded, controller ? { signal: controller.signal } : undefined);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (typeof caches !== 'undefined') {
+        try {
+          const cache = await caches.open('bgm-assets-cache');
+          await cache.put(encoded, res.clone());
+        } catch {
+          // Ignore cache write error
+        }
+      }
+      return await res.arrayBuffer();
+    } finally {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
       }
     }
-    return res.arrayBuffer();
   }
 
   public preloadMenuMidi(): Promise<ParsedMidi | null> {
@@ -393,7 +401,10 @@ export class BgmManager {
     const ctx = this.ensureContext();
     if (ctx && ctx.state === 'suspended') {
       try {
-        await ctx.resume();
+        await Promise.race([
+          ctx.resume(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 350)),
+        ]);
       } catch {
         // Ignore resume failure
       }
@@ -411,31 +422,63 @@ export class BgmManager {
       return;
     }
 
-    // Wait until the chosen race track download & decode has completed
-    const buffer = await this.preloadRaceTrack(targetId);
+    const startPlayback = (buffer: AudioBuffer | null) => {
+      if (this.currentMode !== 'race' || !this.bgmEnabled || this.raceSource) {
+        return;
+      }
+      if (buffer && this.ctx && this.masterGain) {
+        try {
+          if (this.ctx.state === 'suspended') {
+            void this.ctx.resume().catch(() => {});
+          }
+          const src = this.ctx.createBufferSource();
+          src.buffer = buffer;
+          src.loop = true;
+          src.connect(this.masterGain);
+          src.start(0);
+          this.raceSource = src;
+          this.activeRaceTrackId = targetId;
+          this.updateGain();
+        } catch {
+          // Ignore playback start failures
+        }
+      }
+      this.notify();
+    };
 
-    // Guard in case user exited back to menu while track was finishing download
-    if (this.currentMode !== 'race') {
-      return;
-    }
-
+    const cached = this.decodedCache.get(targetId) ?? null;
     this.lastPlayedTrackId = targetId;
     if (selection === 'random') {
       this.upcomingRandomTrackId = this.chooseRandomTrack(targetId);
       void this.preloadRaceTrack(this.upcomingRandomTrackId);
     }
 
-    if (buffer && this.ctx && this.masterGain) {
-      const src = this.ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-      src.connect(this.masterGain);
-      src.start(0);
-      this.raceSource = src;
-      this.activeRaceTrackId = targetId;
-      this.updateGain();
+    if (cached) {
+      startPlayback(cached);
+      return;
     }
-    this.notify();
+
+    // Do not block race start for more than 750ms while large BGM downloads/decodes
+    const loadPromise = this.preloadRaceTrack(targetId);
+    const raceToken = this.previewToken;
+    const quickBuffer = await Promise.race([
+      loadPromise,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 750)),
+    ]);
+
+    if (this.currentMode !== 'race' || raceToken !== this.previewToken) {
+      return;
+    }
+
+    if (quickBuffer) {
+      startPlayback(quickBuffer);
+    } else {
+      void loadPromise.then((lateBuffer) => {
+        if (this.currentMode === 'race' && raceToken === this.previewToken && lateBuffer) {
+          startPlayback(lateBuffer);
+        }
+      });
+    }
   }
 
   public setBgmEnabled(enabled: boolean, selection: RaceBgmSelection): void {

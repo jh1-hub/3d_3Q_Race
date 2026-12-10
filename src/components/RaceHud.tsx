@@ -297,7 +297,7 @@ export function RaceHud({
     <>
       {activeQuiz && (
         <div
-          className={`w-full rounded-xl sm:rounded-2xl border border-cyan-400/40 bg-[#060a14]/76 backdrop-blur-[3px] shadow-xl ${
+          className={`w-full rounded-xl sm:rounded-2xl border border-cyan-400/40 bg-[#060a14]/88 shadow-xl ${
             isShortViewport ? 'px-2.5 py-1.5' : 'px-3 py-2 sm:px-3.5 sm:py-2.5'
           }`}
         >
@@ -711,7 +711,7 @@ export function RaceHud({
               className={
                 isLearningLayout
                   ? 'mt-2 text-xs tracking-widest text-slate-300'
-                  : 'mt-1.5 inline-block rounded-full bg-[#070b14]/60 px-3 py-0.5 text-[10.5px] sm:text-xs tracking-wider text-slate-200 backdrop-blur-[2px]'
+                  : 'mt-1.5 inline-block rounded-full bg-[#070b14]/80 px-3 py-0.5 text-[10.5px] sm:text-xs tracking-wider text-slate-200'
               }
             >
               自動アクセル · ← → / ドラッグでハンドル · 正答レーンでターボ＆パーツ獲得

@@ -1,4 +1,4 @@
-import { PlayerModelDetail } from '../game/types';
+import { CourseDetailLevel, PlayerModelDetail } from '../game/types';
 
 export type RaceBgmId = 'kiokuyouryou-no-uta';
 
@@ -35,6 +35,8 @@ export interface GameSettings {
   showBestGhost: boolean;
   showLastGhost: boolean;
   playerModelDetail: PlayerModelDetail;
+  courseDetail: CourseDetailLevel;
+  modelTierV2?: boolean;
   quizHudLayout: QuizHudLayout;
 }
 
@@ -49,7 +51,9 @@ const DEFAULT_SETTINGS: GameSettings = {
   raceBgm: 'random',
   showBestGhost: true,
   showLastGhost: true,
-  playerModelDetail: 'ultra',
+  playerModelDetail: 'hero',
+  courseDetail: 'detailed',
+  modelTierV2: true,
   quizHudLayout: 'learning',
 };
 
@@ -69,6 +73,15 @@ export function loadGameSettings(): GameSettings {
       (parsed.raceBgm as string | undefined) === 'kokuyouryou-no-uta'
         ? 'kiokuyouryou-no-uta'
         : parsed.raceBgm;
+    const isV2 = parsed.modelTierV2 === true;
+    let playerModelDetail: PlayerModelDetail = 'hero';
+    if (parsed.playerModelDetail === 'standard') {
+      playerModelDetail = 'standard';
+    } else if (parsed.playerModelDetail === 'ultra') {
+      playerModelDetail = isV2 ? 'ultra' : 'hero';
+    } else if (parsed.playerModelDetail === 'hero') {
+      playerModelDetail = 'hero';
+    }
     return {
       bgmEnabled: typeof parsed.bgmEnabled === 'boolean' ? parsed.bgmEnabled : true,
       sfxEnabled: typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : true,
@@ -81,7 +94,9 @@ export function loadGameSettings(): GameSettings {
           : 'random',
       showBestGhost: typeof parsed.showBestGhost === 'boolean' ? parsed.showBestGhost : true,
       showLastGhost: typeof parsed.showLastGhost === 'boolean' ? parsed.showLastGhost : true,
-      playerModelDetail: parsed.playerModelDetail === 'standard' ? 'standard' : 'ultra',
+      playerModelDetail,
+      courseDetail: parsed.courseDetail === 'standard' ? 'standard' : 'detailed',
+      modelTierV2: true,
       quizHudLayout: parsed.quizHudLayout === 'race_view' ? 'race_view' : 'learning',
     };
   } catch {
@@ -91,7 +106,10 @@ export function loadGameSettings(): GameSettings {
 
 export function saveGameSettings(settings: GameSettings): void {
   try {
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ ...settings, modelTierV2: true })
+    );
   } catch {
     // Ignore storage errors
   }

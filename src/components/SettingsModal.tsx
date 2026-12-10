@@ -4,6 +4,7 @@ import {
   Check,
   Download,
   Flag,
+  Layers,
   LayoutTemplate,
   Loader2,
   Music,
@@ -16,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CourseDetailLevel,
   CourseId,
   COURSES,
   GameMode,
@@ -47,6 +49,7 @@ interface SettingsModalProps {
   onChangeBgmVolume: (volume: number) => void;
   onChangeSfxVolume: (volume: number) => void;
   onSelectPlayerModelDetail: (detail: PlayerModelDetail) => void;
+  onSelectCourseDetail: (detail: CourseDetailLevel) => void;
   onSelectQuizHudLayout: (layout: QuizHudLayout) => void;
 }
 
@@ -64,6 +67,7 @@ export function SettingsModal({
   onChangeBgmVolume,
   onChangeSfxVolume,
   onSelectPlayerModelDetail,
+  onSelectCourseDetail,
   onSelectQuizHudLayout,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('audio');
@@ -358,16 +362,30 @@ export function SettingsModal({
 
               {/* Player Machine Detail Tier Selector */}
               <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Sparkles className="h-4 w-4 shrink-0 text-cyan-400" />
                     <span className="text-sm font-bold text-white">自機モデル品質</span>
                   </div>
                   <span className="text-[11px] text-slate-400">
-                    重い場合は軽量版に切り替えられます
+                    重い場合は従来版・軽量版に切り替え可能
                   </span>
                 </div>
-                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    onClick={() => onSelectPlayerModelDetail('hero')}
+                    className={`min-h-[44px] rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                      settings.playerModelDetail === 'hero'
+                        ? 'border-rose-400/80 bg-rose-500/15 text-white'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">今回提案（ヒーロー）</div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      スプライン曲面・サス・ファン再現の最高精細モデル
+                    </div>
+                  </button>
                   <button
                     type="button"
                     onClick={() => onSelectPlayerModelDetail('ultra')}
@@ -377,9 +395,9 @@ export function SettingsModal({
                         : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <div className="text-xs font-bold">ハイクオリティ（次世代）</div>
+                    <div className="text-xs font-bold">従来モデル（次世代）</div>
                     <div className="mt-0.5 text-[10px] text-slate-400">
-                      流線造形＋可動エアロ・ブースター
+                      これまでの流線造形＋可動エアロ・ブースター
                     </div>
                   </button>
                   <button
@@ -391,9 +409,52 @@ export function SettingsModal({
                         : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <div className="text-xs font-bold">軽量版（スタンダード）</div>
+                    <div className="text-xs font-bold">軽量版（前のモデル）</div>
                     <div className="mt-0.5 text-[10px] text-slate-400">
-                      従来のハイクオリティ造形
+                      さらに負荷を抑えたシンプル・軽量モデル
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Course Scenery Detail Tier Selector */}
+              <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <span className="text-sm font-bold text-white">コース背景品質</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    動作が重い場合は軽量版に切り替え可能
+                  </span>
+                </div>
+                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectCourseDetail('detailed')}
+                    className={`min-h-[44px] rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                      settings.courseDetail === 'detailed'
+                        ? 'border-emerald-400/75 bg-emerald-500/15 text-white'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">高精細（リアル街並み）</div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      立体地形・複合高層ビル・街灯・稼働タービン表示
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectCourseDetail('standard')}
+                    className={`min-h-[44px] rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                      settings.courseDetail === 'standard'
+                        ? 'border-amber-400/70 bg-amber-500/15 text-white'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">軽量版（シンプル背景）</div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      描画負荷を抑えた軽量ジオメトリのシンプル景観
                     </div>
                   </button>
                 </div>

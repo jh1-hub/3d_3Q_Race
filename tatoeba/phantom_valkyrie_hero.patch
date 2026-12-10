@@ -1,0 +1,2643 @@
+diff --git a/src/game/hypercar.ts b/src/game/hypercar.ts
+index 413814a..3a3e509 100644
+--- a/src/game/hypercar.ts
++++ b/src/game/hypercar.ts
+@@ -1,6 +1,8 @@
+ import * as THREE from 'three';
+ import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+ import { ChassisStyle, PlayerModelDetail } from './types';
++import { buildPhantomHero } from './phantomHero';
++import { buildValkyrieHero } from './valkyrieHero';
+ 
+ export interface MachineSurfaceTextures {
+   hullPanelBump: THREE.Texture;
+@@ -1850,378 +1852,17 @@ export function createHypercarMesh(
+   } else if (chassisStyle === 'phantom') {
+     if (isNextGenUltra) {
+       // =======================================================================
+-      // PHANTOM-V (NEXT-GEN ULTRA): Crimson x Pearl White x Ice Cyan Stealth Forward-Swept Flagship
++      // PHANTOM-V HERO (NEXT-GEN ULTRA): spline-lofted skins, panel shut lines, rivets, louvers,
++      // sprung suspension and fan-faced intakes. Geometry lives in phantomHero.ts; colours are unchanged.
+       // =======================================================================
+-      const hullLoft = createLoftedBodyGeometry(
+-        [
+-          { z: -2.24, topY: 0.29, shoulderY: 0.22, chineY: 0.06, lowerY: -0.09, keelY: -0.14, topW: 0.44, midW: 0.72, botW: 0.64 },
+-          { z: -1.15, topY: 0.45, shoulderY: 0.36, chineY: 0.09, lowerY: -0.1, keelY: -0.14, topW: 0.42, midW: 0.66, botW: 0.56 },
+-          { z: -0.35, topY: 0.48, shoulderY: 0.38, chineY: 0.1, lowerY: -0.1, keelY: -0.14, topW: 0.42, midW: 0.62, botW: 0.54 },
+-          { z: 0.65, topY: 0.39, shoulderY: 0.31, chineY: 0.08, lowerY: -0.1, keelY: -0.14, topW: 0.4, midW: 0.68, botW: 0.56 },
+-          { z: 1.55, topY: 0.28, shoulderY: 0.2, chineY: 0.06, lowerY: -0.09, keelY: -0.13, topW: 0.26, midW: 0.48, botW: 0.38 },
+-          { z: 2.38, topY: 0.08, shoulderY: 0.04, chineY: 0.0, lowerY: -0.07, keelY: -0.11, topW: 0.06, midW: 0.18, botW: 0.14 },
+-        ],
+-        0.54
+-      );
+-      addPart('hull', hullLoft);
+-      hullLoft.dispose();
+-
+-      // Ground-effect carbon floor + stepped lower nose splitter wing + crimson forward canard wings + chin sensor pod
+-      const undertrayGeo = new THREE.BoxGeometry(1.66, 0.08, 3.55);
+-      addPart('carbon', undertrayGeo, 0, -0.135, -0.35);
+-      undertrayGeo.dispose();
+-
+-      const chinSensorGeo = new THREE.BoxGeometry(0.28, 0.06, 0.4);
+-      addPart('titanium', chinSensorGeo, 0, -0.11, 2.04);
+-      chinSensorGeo.dispose();
+-
+-      const frontSplitterFull = createFullSpanWingGeometry([
+-        { x: -0.84, y: -0.13, zFront: 2.06, zBack: 1.56, thick: 0.04 },
+-        { x: -0.5, y: -0.165, zFront: 2.34, zBack: 1.46, thick: 0.044 },
+-        { x: 0.0, y: -0.17, zFront: 2.46, zBack: 1.42, thick: 0.048 },
+-        { x: 0.5, y: -0.165, zFront: 2.34, zBack: 1.46, thick: 0.044 },
+-        { x: 0.84, y: -0.13, zFront: 2.06, zBack: 1.56, thick: 0.04 },
+-      ]);
+-      addPart('carbon', frontSplitterFull);
+-      frontSplitterFull.dispose();
+-
+-      const canardTipFinGeo = makeSplineExtrude(
+-        [
+-          [1.56, -0.02],
+-          [1.96, 0.02],
+-          [1.82, 0.16],
+-          [1.58, 0.14],
+-        ],
+-        0.032,
+-        0.008,
+-        0.008,
+-        1
+-      );
+-      const noseDrlGeo = new THREE.BoxGeometry(0.38, 0.042, 0.14);
+-      [-1, 1].forEach((side) => {
+-        const frontCanardWing = createCrankedWingGeometry(side as -1 | 1, [
+-          { x: 0.58, y: -0.02, zFront: 2.08, zBack: 1.62, thick: 0.052 },
+-          { x: 1.12, y: 0.04, zFront: 1.88, zBack: 1.56, thick: 0.038 },
+-        ]);
+-        addPart('hull', frontCanardWing);
+-        frontCanardWing.dispose();
+-        addPart('titanium', canardTipFinGeo, side * 1.13, 0, 0);
+-
+-        addPart('headlight', noseDrlGeo, side * 0.45, 0.1, 2.04, 0.14, side * -0.34, side * -0.12);
++      buildPhantomHero({
++        add: (bucket, geo, uvMode = 'box') => {
++          addPart(bucket, geo, 0, 0, 0, 0, 0, 0, 1, 1, 1, uvMode);
++          geo.dispose();
++        },
+       });
+-      canardTipFinGeo.dispose();
+-      noseDrlGeo.dispose();
+-
+-      const noseCoreSlit = new THREE.BoxGeometry(0.38, 0.038, 0.08);
+-      addPart('accentGlow', noseCoreSlit, 0, 0.02, 2.34);
+-      noseCoreSlit.dispose();
+-
+-      // Pearl-White Sculpted Shoulder Intake Nacelles + Recessed Throats + Cyan Cooling Slits
+-      const intakeThroatGeo = new THREE.BoxGeometry(0.28, 0.16, 0.42);
+-      const intakeSplitterGeo = new THREE.BoxGeometry(0.24, 0.025, 0.3);
+-      const shoulderLouverGeo = new THREE.BoxGeometry(0.22, 0.03, 0.075);
+-      const sideVentSlit = new THREE.BoxGeometry(0.055, 0.035, 0.22);
+-      [-1, 1].forEach((side) => {
+-        const cx = side * 0.78;
+-        const nacelleLoft = createLoftedBodyGeometry(
+-          [
+-            { z: -1.65, centerX: cx, topY: 0.33, shoulderY: 0.28, chineY: 0.18, lowerY: 0.08, keelY: 0.05, topW: 0.1, midW: 0.18, botW: 0.14 },
+-            { z: -0.35, centerX: cx, topY: 0.36, shoulderY: 0.3, chineY: 0.2, lowerY: 0.08, keelY: 0.06, topW: 0.13, midW: 0.21, botW: 0.17 },
+-            { z: 0.85, centerX: cx, topY: 0.33, shoulderY: 0.27, chineY: 0.18, lowerY: 0.08, keelY: 0.06, topW: 0.12, midW: 0.2, botW: 0.16 },
+-            { z: 1.24, centerX: cx, topY: 0.24, shoulderY: 0.2, chineY: 0.14, lowerY: 0.09, keelY: 0.07, topW: 0.08, midW: 0.14, botW: 0.11 },
+-          ],
+-          0.54
+-        );
+-        addPart('secondary', nacelleLoft);
+-        nacelleLoft.dispose();
+-
+-        addPart('carbon', intakeThroatGeo, cx, 0.2, 1.08);
+-        addPart('titanium', intakeSplitterGeo, cx, 0.2, 1.12);
+-        [0.64, 0.78].forEach((lz) =>
+-          addPart('titanium', shoulderLouverGeo, cx, 0.32, lz, -0.18, 0, 0)
+-        );
+-        [0.14, 0.42].forEach((vz) =>
+-          addPart('accentGlow', sideVentSlit, side * 0.99, 0.16, vz, 0.18, 0, 0)
+-        );
+-
+-        const coolingRail = createTubeGeometry(
+-          [
+-            [side * 0.97, 0.21, 0.48],
+-            [side * 0.98, 0.21, -0.25],
+-            [side * 0.95, 0.2, -1.05],
+-          ],
+-          0.02,
+-          10,
+-          6
+-        );
+-        addPart('accentGlow', coolingRail);
+-        coolingRail.dispose();
+-      });
+-      intakeThroatGeo.dispose();
+-      intakeSplitterGeo.dispose();
+-      shoulderLouverGeo.dispose();
+-      sideVentSlit.dispose();
+-
+-      // Sculpted Stealth Canopy + Tube Halo Arch + Rich Cockpit Interior
+-      const tubGeo = new THREE.BoxGeometry(0.76, 0.16, 1.52);
+-      addPart('cockpitInterior', tubGeo, 0, 0.36, 0.12);
+-      tubGeo.dispose();
+       addUltraCockpitInterior(0.34, 0.12, 1.0, true);
+ 
+-      const canopyLoft = createLoftedBodyGeometry(
+-        [
+-          { z: -0.78, topY: 0.62, shoulderY: 0.56, chineY: 0.46, lowerY: 0.38, keelY: 0.34, topW: 0.16, midW: 0.34, botW: 0.38 },
+-          { z: -0.12, topY: 0.7, shoulderY: 0.63, chineY: 0.5, lowerY: 0.4, keelY: 0.36, topW: 0.2, midW: 0.4, botW: 0.43 },
+-          { z: 0.52, topY: 0.64, shoulderY: 0.57, chineY: 0.46, lowerY: 0.38, keelY: 0.35, topW: 0.18, midW: 0.37, botW: 0.4 },
+-          { z: 1.12, topY: 0.42, shoulderY: 0.38, chineY: 0.34, lowerY: 0.31, keelY: 0.29, topW: 0.08, midW: 0.21, botW: 0.25 },
+-        ],
+-        0.8
+-      );
+-      addPart('canopy', canopyLoft);
+-      canopyLoft.dispose();
+-
+-      // Pearl-White Center Canopy Spine + Titanium A-pillar Halo Tubes
+-      const canopySpine = createTubeGeometry(
+-        [
+-          [0, 0.43, 1.1],
+-          [0, 0.66, 0.48],
+-          [0, 0.72, -0.25],
+-          [0, 0.62, -0.82],
+-        ],
+-        0.036,
+-        14,
+-        6
+-      );
+-      addPart('secondary', canopySpine);
+-      canopySpine.dispose();
+-
+-      [-1, 1].forEach((side) => {
+-        const aPillarTube = createTubeGeometry(
+-          [
+-            [side * 0.24, 0.37, 0.98],
+-            [side * 0.39, 0.54, 0.36],
+-            [side * 0.36, 0.52, -0.58],
+-          ],
+-          0.022,
+-          12,
+-          6
+-        );
+-        addPart('titanium', aPillarTube);
+-        aPillarTube.dispose();
+-      });
+-
+-      // Multi-Tiered Dorsal Tactical Sensor & Launcher Module
+-      const podBaseGeo = makeCenteredExtrude(
+-        [
+-          [-1.68, 0.44],
+-          [-0.54, 0.46],
+-          [-0.72, 0.69],
+-          [-1.54, 0.69],
+-        ],
+-        0.58,
+-        0.04,
+-        0.03,
+-        2
+-      );
+-      addPart('carbon', podBaseGeo);
+-      podBaseGeo.dispose();
+-
+-      const turretCheekGeo = new THREE.BoxGeometry(0.14, 0.18, 0.78);
+-      [-0.27, 0.27].forEach((tx) => addPart('titanium', turretCheekGeo, tx, 0.61, -0.82));
+-      turretCheekGeo.dispose();
+-
+-      const visorBarGeo = new THREE.BoxGeometry(0.38, 0.032, 0.07);
+-      addPart('accentGlow', visorBarGeo, 0, 0.7, -0.62);
+-      visorBarGeo.dispose();
+-
+-      const sensorRingGeo = new THREE.TorusGeometry(0.17, 0.038, 10, 20);
+-      addPart('accentGlow', sensorRingGeo, 0, 0.66, -0.58);
+-      sensorRingGeo.dispose();
+-      const sensorOpticGeo = new THREE.CylinderGeometry(0.1, 0.11, 0.06, 16);
+-      sensorOpticGeo.rotateX(Math.PI / 2);
+-      addPart('headlight', sensorOpticGeo, 0, 0.66, -0.59);
+-      sensorOpticGeo.dispose();
+-
+-      const microFinGeo = new THREE.BoxGeometry(0.04, 0.18, 0.46);
+-      [-0.24, 0.24].forEach((mx) => addPart('titanium', microFinGeo, mx, 0.72, -1.16, 0, 0, mx > 0 ? -0.25 : 0.25));
+-      microFinGeo.dispose();
+-
+-      const deckLouverGeo = new THREE.BoxGeometry(0.56, 0.032, 0.08);
+-      [-1.34, -1.5, -1.66, -1.82].forEach((lz) =>
+-        addPart('titanium', deckLouverGeo, 0, 0.42, lz, 0.16, 0, 0)
+-      );
+-      deckLouverGeo.dispose();
+-
+-      // Forward-Swept Split-Plane X-Wing System + Secondary Swept-Back Crimson Interceptor Sub-Wings + Lofted ECM Wingtip Pods
+-      const rootStrakeGeo = makeSplineExtrude(
+-        [
+-          [-0.28, 0.12],
+-          [0.36, 0.11],
+-          [0.14, 0.28],
+-          [-0.24, 0.25],
+-        ],
+-        0.04,
+-        0.01,
+-        0.01,
+-        1
+-      );
+-      const tipUpperFinGeo = makeSplineExtrude(
+-        [
+-          [-0.22, 0.18],
+-          [0.58, 0.18],
+-          [0.18, 0.46],
+-          [-0.26, 0.42],
+-        ],
+-        0.044,
+-        0.012,
+-        0.01,
+-        2
+-      );
+-      const tipLowerFinGeo = makeSplineExtrude(
+-        [
+-          [-0.18, 0.11],
+-          [0.44, 0.11],
+-          [0.14, -0.1],
+-          [-0.2, -0.08],
+-        ],
+-        0.036,
+-        0.01,
+-        0.01,
+-        1
+-      );
+-      const tipNeedleGeo = new THREE.CylinderGeometry(0.012, 0.026, 0.42, 8);
+-      tipNeedleGeo.rotateX(Math.PI / 2);
+-      const tipPodRingGeo = new THREE.TorusGeometry(0.118, 0.024, 8, 18);
+-
+-      [-1, 1].forEach((side) => {
+-        // 1. Primary 4-station Forward-Swept Gull Airfoil (Pearl White)
+-        const crankedForwardWing = createCrankedWingGeometry(side as -1 | 1, [
+-          { x: 0.68, y: 0.09, zFront: 0.24, zBack: -0.66, thick: 0.13 },
+-          { x: 1.06, y: 0.19, zFront: 0.48, zBack: -0.36, thick: 0.105 },
+-          { x: 1.48, y: 0.21, zFront: 0.74, zBack: -0.04, thick: 0.082 },
+-          { x: 1.9, y: 0.14, zFront: 0.94, zBack: 0.16, thick: 0.058 },
+-        ]);
+-        addPart('secondary', crankedForwardWing);
+-        crankedForwardWing.dispose();
+-
+-        // 2. Lower Aft Crimson Interceptor Sub-Wing (creates aggressive X-wing scissor silhouette!)
+-        const aftSubWing = createCrankedWingGeometry(side as -1 | 1, [
+-          { x: 0.64, y: -0.01, zFront: -0.44, zBack: -1.16, thick: 0.088 },
+-          { x: 1.16, y: 0.02, zFront: -0.78, zBack: -1.36, thick: 0.068 },
+-          { x: 1.66, y: 0.05, zFront: -1.04, zBack: -1.5, thick: 0.044 },
+-        ]);
+-        addPart('hull', aftSubWing);
+-        aftSubWing.dispose();
+-
+-        // Titanium interplane X-struts joining upper forward wing and lower aft sub-wing
+-        addStrutBetween('titanium', side * 1.12, 0.18, -0.2, side * 1.16, 0.03, -0.84, 0.022);
+-        addStrutBetween('titanium', side * 1.56, 0.18, 0.08, side * 1.62, 0.05, -1.08, 0.02);
+-
+-        // 3. Slotted Carbon Trailing Aileron Flaps (clean 0.05m slot gap behind forward-swept wing)
+-        const wingFlap = createCrankedWingGeometry(side as -1 | 1, [
+-          { x: 0.84, y: 0.12, zFront: -0.58, zBack: -0.8, thick: 0.04 },
+-          { x: 1.76, y: 0.16, zFront: 0.04, zBack: -0.15, thick: 0.032 },
+-        ]);
+-        addPart('carbon', wingFlap);
+-        wingFlap.dispose();
+-
+-        // 4. Ice-cyan leading-edge energy tube cleanly ahead of the wing leading edge
+-        const leadRail = createTubeGeometry(
+-          [
+-            [side * 0.72, 0.1, 0.27],
+-            [side * 1.06, 0.195, 0.51],
+-            [side * 1.48, 0.215, 0.77],
+-            [side * 1.88, 0.145, 0.96],
+-          ],
+-          0.02,
+-          14,
+-          6
+-        );
+-        addPart('accentGlow', leadRail);
+-        leadRail.dispose();
+-
+-        // 5. Lofted crimson wingtip ECM torpedo pod + dual split upper/lower curved fins
+-        const px = side * 1.92;
+-        const tipPodLoft = createLoftedBodyGeometry(
+-          [
+-            { z: -0.26, centerX: px, topY: 0.2, shoulderY: 0.17, chineY: 0.13, lowerY: 0.09, keelY: 0.06, topW: 0.04, midW: 0.075, botW: 0.05 },
+-            { z: 0.24, centerX: px, topY: 0.25, shoulderY: 0.22, chineY: 0.14, lowerY: 0.06, keelY: 0.03, topW: 0.065, midW: 0.115, botW: 0.075 },
+-            { z: 0.9, centerX: px, topY: 0.25, shoulderY: 0.22, chineY: 0.14, lowerY: 0.06, keelY: 0.03, topW: 0.065, midW: 0.115, botW: 0.075 },
+-            { z: 1.34, centerX: px, topY: 0.17, shoulderY: 0.15, chineY: 0.14, lowerY: 0.12, keelY: 0.11, topW: 0.02, midW: 0.035, botW: 0.025 },
+-          ],
+-          0.55
+-        );
+-        addPart('hull', tipPodLoft);
+-        tipPodLoft.dispose();
+-
+-        addPart('accentGlow', tipPodRingGeo, px, 0.14, 1.06);
+-        addPart('carbon', tipUpperFinGeo, side * 1.98, 0, 0, 0, 0, side * -0.28);
+-        addPart('titanium', tipLowerFinGeo, side * 1.96, 0, 0, 0, 0, side * 0.24);
+-        addPart('carbon', rootStrakeGeo, side * 0.9, 0.04, 0, 0, side * 0.42, 0);
+-        addPart('titanium', tipNeedleGeo, px, 0.14, 1.5);
+-      });
+-      rootStrakeGeo.dispose();
+-      tipUpperFinGeo.dispose();
+-      tipLowerFinGeo.dispose();
+-      tipNeedleGeo.dispose();
+-      tipPodRingGeo.dispose();
+-
+-      // Swept Canted V-Tail Twin Stabilizers (Zero-Overlap Single Main Fin + Stepped Tip Cap) + Horizontal Carbon Tail Winglets
+-      const vTailBodyGeo = makeSplineExtrude(
+-        [
+-          [-2.24, 0.0],
+-          [-1.36, 0.0],
+-          [-1.9, 0.72],
+-          [-2.34, 0.68],
+-        ],
+-        0.085,
+-        0.02,
+-        0.02,
+-        2
+-      );
+-      const vTailTipFinGeo = makeSplineExtrude(
+-        [
+-          [-2.34, 0.69],
+-          [-1.9, 0.73],
+-          [-2.06, 0.9],
+-          [-2.42, 0.87],
+-        ],
+-        0.068,
+-        0.014,
+-        0.014,
+-        1
+-      );
+-      const vTailTrimGeo = new THREE.BoxGeometry(0.04, 0.64, 0.055);
+-      [-1, 1].forEach((side) => {
+-        addPart('hull', vTailBodyGeo, side * 0.72, 0.24, 0, 0, 0, side * -0.46);
+-        addPart('secondary', vTailTipFinGeo, side * 0.72, 0.24, 0, 0, 0, side * -0.46);
+-        addPart('accentGlow', vTailTrimGeo, side * 0.91, 0.59, -1.78, -0.48, 0, side * -0.46);
+-
+-        // Horizontal outboard carbon tailplane winglet flanking each V-tail base
+-        const rearOutboardWing = createCrankedWingGeometry(side as -1 | 1, [
+-          { x: 0.72, y: 0.24, zFront: -1.7, zBack: -2.22, thick: 0.058 },
+-          { x: 1.32, y: 0.21, zFront: -1.94, zBack: -2.28, thick: 0.042 },
+-        ]);
+-        addPart('carbon', rearOutboardWing);
+-        rearOutboardWing.dispose();
+-
+-        const cryoTube = createTubeGeometry(
+-          [
+-            [side * 0.22, 0.52, -1.05],
+-            [side * 0.36, 0.38, -1.62],
+-            [side * 0.5, 0.14, -2.06],
+-          ],
+-          0.046,
+-          12,
+-          8
+-        );
+-        addPart('titanium', cryoTube);
+-        cryoTube.dispose();
+-      });
+-      vTailBodyGeo.dispose();
+-      vTailTipFinGeo.dispose();
+-      vTailTrimGeo.dispose();
+-
+       // Active Rear Aero Split Airfoil Flaps (micro-trim at idle, tuck sleekly on boost)
+       [-1, 1].forEach((side, idx) => {
+         const activeFlapGeo = trackGeo(
+@@ -2244,40 +1885,7 @@ export function createHypercarMesh(
+         });
+       });
+ 
+-      // 4 Repulsor Turbine Pods + Titanium Suspension Wishbones
+-      [
+-        [-1.38, 0.75, -0.66],
+-        [1.38, 0.75, 0.66],
+-        [-1.08, -1.4, -0.62],
+-        [1.08, -1.4, 0.62],
+-      ].forEach(([px, pz, edgeX]) => {
+-        addTurbinePod(px, pz, -0.16, 1.0);
+-        addUltraPodStruts(px, pz, -0.16, edgeX, -0.1);
+-      });
+-
+-      // Carbon Rear Diffuser + Heat-Shield Bridge + Segmented Taillights + Triple-Nozzle Vectoring Array
+-      const diffuserPlateGeo = new THREE.BoxGeometry(1.52, 0.08, 0.48);
+-      addPart('carbon', diffuserPlateGeo, 0, -0.13, -2.08, 0.16, 0, 0);
+-      diffuserPlateGeo.dispose();
+-      const diffStrakeGeo = new THREE.BoxGeometry(0.04, 0.17, 0.44);
+-      [-0.5, -0.18, 0.18, 0.5].forEach((sx) => addPart('carbon', diffStrakeGeo, sx, -0.09, -2.12));
+-      [-0.72, 0.72].forEach((sx) => addPart('titanium', diffStrakeGeo, sx, -0.09, -2.12));
+-      diffStrakeGeo.dispose();
+-
+-      const heatBridgeGeo = new THREE.BoxGeometry(1.26, 0.08, 0.34);
+-      addPart('titanium', heatBridgeGeo, 0, 0.32, -2.08);
+-      heatBridgeGeo.dispose();
+-
+-      const tailBarGeo = new THREE.BoxGeometry(0.56, 0.065, 0.075);
+-      [-0.48, 0.48].forEach((tx) => addPart('tailLight', tailBarGeo, tx, 0.26, -2.21, 0, 0, tx > 0 ? -0.08 : 0.08));
+-      tailBarGeo.dispose();
+-      const tailFangGeo = new THREE.BoxGeometry(0.06, 0.2, 0.075);
+-      [-0.72, 0.72].forEach((tx) => addPart('tailLight', tailFangGeo, tx, 0.14, -2.2));
+-      tailFangGeo.dispose();
+-      const centerBeaconGeo = new THREE.BoxGeometry(0.14, 0.08, 0.08);
+-      addPart('tailLight', centerBeaconGeo, 0, 0.29, -2.22);
+-      centerBeaconGeo.dispose();
+-
++      // Triple-nozzle vectoring array (animated rotors, irises and plasma rings)
+       const flameGeo = trackGeo(new THREE.ConeGeometry(0.155, 1.2, 14));
+       flameGeo.rotateX(-Math.PI / 2);
+       flameGeo.translate(0, 0, -0.6);
+@@ -2613,376 +2221,17 @@ export function createHypercarMesh(
+   } else if (chassisStyle === 'valkyrie') {
+     if (isNextGenUltra) {
+       // =======================================================================
+-      // VALKYRIE-X (NEXT-GEN ULTRA): Pearl Titanium x Deep Cobalt Vision-GT Prototype + Active Swan-Neck GT Wing
++      // VALKYRIE-X HERO (NEXT-GEN ULTRA): spline-lofted GT monocoque, cobalt sidepods, triple-element
++      // swan-neck rear wing. Geometry lives in valkyrieHero.ts; colours are unchanged.
+       // =======================================================================
+-      const centerHullLoft = createLoftedBodyGeometry(
+-        [
+-          { z: -2.4, topY: 0.26, shoulderY: 0.18, chineY: 0.03, lowerY: -0.1, keelY: -0.15, topW: 0.42, midW: 0.72, botW: 0.64 },
+-          { z: -1.18, topY: 0.45, shoulderY: 0.34, chineY: 0.08, lowerY: -0.1, keelY: -0.15, topW: 0.44, midW: 0.74, botW: 0.64 },
+-          { z: 0.18, topY: 0.42, shoulderY: 0.33, chineY: 0.08, lowerY: -0.1, keelY: -0.15, topW: 0.44, midW: 0.72, botW: 0.62 },
+-          { z: 1.38, topY: 0.27, shoulderY: 0.2, chineY: 0.05, lowerY: -0.09, keelY: -0.14, topW: 0.28, midW: 0.5, botW: 0.4 },
+-          { z: 2.15, topY: 0.16, shoulderY: 0.11, chineY: 0.02, lowerY: -0.08, keelY: -0.13, topW: 0.18, midW: 0.34, botW: 0.28 },
+-          { z: 2.68, topY: 0.05, shoulderY: 0.02, chineY: -0.02, lowerY: -0.07, keelY: -0.1, topW: 0.06, midW: 0.14, botW: 0.1 },
+-        ],
+-        0.54
+-      );
+-      addPart('hull', centerHullLoft);
+-      centerHullLoft.dispose();
+-
+-      // Sculpted Front Wheel-Arch Aero Fenders (leaving deep Vision-GT nose venturi channels!)
+-      const noseDuctGeo = new THREE.BoxGeometry(0.32, 0.1, 0.38);
+-      const drlBladeGeo = new THREE.BoxGeometry(0.4, 0.038, 0.12);
+-      const fenderGillGeo = new THREE.BoxGeometry(0.22, 0.03, 0.075);
+-      [-1, 1].forEach((side) => {
+-        const fx = side * 0.74;
+-        const fenderLoft = createLoftedBodyGeometry(
+-          [
+-            { z: 0.45, centerX: fx, topY: 0.26, shoulderY: 0.22, chineY: 0.09, lowerY: -0.06, keelY: -0.11, topW: 0.12, midW: 0.22, botW: 0.18 },
+-            { z: 1.35, centerX: fx, topY: 0.25, shoulderY: 0.2, chineY: 0.08, lowerY: -0.06, keelY: -0.11, topW: 0.12, midW: 0.22, botW: 0.18 },
+-            { z: 2.15, centerX: fx, topY: 0.15, shoulderY: 0.11, chineY: 0.03, lowerY: -0.07, keelY: -0.11, topW: 0.09, midW: 0.18, botW: 0.15 },
+-            { z: 2.52, centerX: fx * 0.94, topY: 0.05, shoulderY: 0.02, chineY: -0.02, lowerY: -0.07, keelY: -0.1, topW: 0.03, midW: 0.08, botW: 0.07 },
+-          ],
+-          0.54
+-        );
+-        addPart('hull', fenderLoft);
+-        fenderLoft.dispose();
+-
+-        addPart('carbon', noseDuctGeo, side * 0.5, 0.03, 2.3);
+-        addPart('headlight', drlBladeGeo, side * 0.62, 0.12, 2.2, 0.16, side * -0.32, side * -0.1);
+-        [0.64, 0.78, 0.92].forEach((lz) =>
+-          addPart('titanium', fenderGillGeo, side * 0.76, 0.25, lz, -0.12, 0, 0)
+-        );
+-      });
+-      noseDuctGeo.dispose();
+-      drlBladeGeo.dispose();
+-      fenderGillGeo.dispose();
+-
+-      // Carbon Venturi Floor, Stepped Lower Multi-Plane Front Splitter + Titanium Turnbuckle Tie-Rods + Hood NACA Duct
+-      const undertrayGeo = new THREE.BoxGeometry(1.96, 0.08, 4.15);
+-      addPart('carbon', undertrayGeo, 0, -0.135, -0.25);
+-      undertrayGeo.dispose();
+-
+-      const fullFrontSplitter = createFullSpanWingGeometry([
+-        { x: -0.96, y: -0.13, zFront: 2.4, zBack: 1.62, thick: 0.04 },
+-        { x: -0.62, y: -0.165, zFront: 2.62, zBack: 1.54, thick: 0.045 },
+-        { x: 0.0, y: -0.175, zFront: 2.74, zBack: 1.48, thick: 0.05 },
+-        { x: 0.62, y: -0.165, zFront: 2.62, zBack: 1.54, thick: 0.045 },
+-        { x: 0.96, y: -0.13, zFront: 2.4, zBack: 1.62, thick: 0.04 },
+-      ]);
+-      addPart('carbon', fullFrontSplitter);
+-      fullFrontSplitter.dispose();
+-
+-      const tieRodGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.26, 6);
+-      [-0.36, 0.36].forEach((tx) => addPart('titanium', tieRodGeo, tx, -0.04, 2.5, -0.35, 0, 0));
+-      tieRodGeo.dispose();
+-
+-      const hoodNacaGeo = new THREE.BoxGeometry(0.42, 0.035, 0.44);
+-      addPart('carbon', hoodNacaGeo, 0, 0.23, 1.56, 0.14, 0, 0);
+-      hoodNacaGeo.dispose();
+-
+-      const noseBridgeGlow = new THREE.BoxGeometry(0.46, 0.034, 0.07);
+-      addPart('accentGlow', noseBridgeGlow, 0, 0.04, 2.62);
+-      noseBridgeGlow.dispose();
+-
+-      // Deep Cobalt Ground-Effect Undercut Sidepods + Carbon Bargeboards + Cyan Aero Channels
+-      const sideIntakeThroat = new THREE.BoxGeometry(0.24, 0.18, 0.38);
+-      const sideIntakeVane = new THREE.BoxGeometry(0.22, 0.025, 0.28);
+-      const bargeboardGeo = new THREE.BoxGeometry(0.045, 0.22, 0.72);
+-      const sideExhaustSlit = new THREE.BoxGeometry(0.055, 0.04, 0.28);
+-
+-      [-1, 1].forEach((side) => {
+-        const sx = side * 0.9;
+-        const sidepodLoft = createLoftedBodyGeometry(
+-          [
+-            { z: -1.9, centerX: sx, topY: 0.24, shoulderY: 0.19, chineY: 0.07, lowerY: -0.05, keelY: -0.08, topW: 0.1, midW: 0.19, botW: 0.12 },
+-            { z: -0.55, centerX: sx, topY: 0.27, shoulderY: 0.22, chineY: 0.09, lowerY: -0.05, keelY: -0.08, topW: 0.12, midW: 0.22, botW: 0.14 },
+-            { z: 0.78, centerX: sx, topY: 0.25, shoulderY: 0.2, chineY: 0.08, lowerY: -0.05, keelY: -0.08, topW: 0.11, midW: 0.21, botW: 0.13 },
+-            { z: 1.15, centerX: sx, topY: 0.18, shoulderY: 0.14, chineY: 0.05, lowerY: -0.04, keelY: -0.07, topW: 0.07, midW: 0.15, botW: 0.1 },
+-          ],
+-          0.54
+-        );
+-        addPart('secondary', sidepodLoft);
+-        sidepodLoft.dispose();
+-
+-        addPart('carbon', sideIntakeThroat, sx + side * 0.03, 0.11, 0.94);
+-        addPart('titanium', sideIntakeVane, sx + side * 0.03, 0.11, 0.98);
+-        addPart('carbon', bargeboardGeo, side * 1.12, 0.01, 0.56, 0, side * 0.08, 0);
+-        addPart('accentGlow', sideExhaustSlit, side * 1.07, 0.11, -0.92);
+-
+-        const skirtRail = createTubeGeometry(
+-          [
+-            [side * 1.08, -0.06, 0.86],
+-            [side * 1.09, -0.07, -0.25],
+-            [side * 1.06, -0.06, -1.45],
+-          ],
+-          0.02,
+-          12,
+-          6
+-        );
+-        addPart('accentGlow', skirtRail);
+-        skirtRail.dispose();
++      buildValkyrieHero({
++        add: (bucket, geo, uvMode = 'box') => {
++          addPart(bucket, geo, 0, 0, 0, 0, 0, 0, 1, 1, 1, uvMode);
++          geo.dispose();
++        },
+       });
+-      sideIntakeThroat.dispose();
+-      sideIntakeVane.dispose();
+-      bargeboardGeo.dispose();
+-      sideExhaustSlit.dispose();
+-
+-      // Multi-Plane Front Canards (Lower Cobalt Wing + Upper Carbon Dive-Plane Airfoil + Curved Spline Endplate)
+-      const canardEndplateGeo = makeSplineExtrude(
+-        [
+-          [1.06, -0.04],
+-          [1.68, -0.02],
+-          [1.58, 0.2],
+-          [1.1, 0.18],
+-        ],
+-        0.042,
+-        0.012,
+-        0.01,
+-        2
+-      );
+-      [-1, 1].forEach((side) => {
+-        const canardWing = createCrankedWingGeometry(side as -1 | 1, [
+-          { x: 0.74, y: -0.02, zFront: 2.0, zBack: 1.24, thick: 0.075 },
+-          { x: 1.1, y: 0.01, zFront: 1.84, zBack: 1.18, thick: 0.058 },
+-          { x: 1.42, y: 0.04, zFront: 1.66, zBack: 1.12, thick: 0.044 },
+-        ]);
+-        addPart('secondary', canardWing);
+-        canardWing.dispose();
+-
+-        // Upper dive-plane airfoil clearly stacked above main canard (0.06m clear air gap)
+-        const upperDiveWing = createCrankedWingGeometry(side as -1 | 1, [
+-          { x: 0.8, y: 0.09, zFront: 1.72, zBack: 1.28, thick: 0.046 },
+-          { x: 1.38, y: 0.13, zFront: 1.54, zBack: 1.16, thick: 0.036 },
+-        ]);
+-        addPart('carbon', upperDiveWing);
+-        upperDiveWing.dispose();
+-
+-        const canardRail = createTubeGeometry(
+-          [
+-            [side * 0.78, -0.01, 2.01],
+-            [side * 1.1, 0.015, 1.86],
+-            [side * 1.4, 0.045, 1.68],
+-          ],
+-          0.016,
+-          10,
+-          6
+-        );
+-        addPart('accentGlow', canardRail);
+-        canardRail.dispose();
+-
+-        addPart('carbon', canardEndplateGeo, side * 1.44, 0, 0);
+-      });
+-      canardEndplateGeo.dispose();
+-
+-      // Smoked Sculpted GT Bubble Canopy + Tube Roll-Cage + Roof Airbox Snorkel
+-      const tubGeo = new THREE.BoxGeometry(0.76, 0.15, 1.54);
+-      addPart('cockpitInterior', tubGeo, 0, 0.35, -0.02);
+-      tubGeo.dispose();
+       addUltraCockpitInterior(0.33, -0.02, 1.0, true);
+ 
+-      const canopyLoft = createLoftedBodyGeometry(
+-        [
+-          { z: -1.14, topY: 0.56, shoulderY: 0.5, chineY: 0.43, lowerY: 0.37, keelY: 0.34, topW: 0.15, midW: 0.3, botW: 0.36 },
+-          { z: -0.45, topY: 0.71, shoulderY: 0.65, chineY: 0.51, lowerY: 0.4, keelY: 0.36, topW: 0.21, midW: 0.43, botW: 0.46 },
+-          { z: 0.38, topY: 0.66, shoulderY: 0.59, chineY: 0.47, lowerY: 0.38, keelY: 0.35, topW: 0.19, midW: 0.4, botW: 0.43 },
+-          { z: 1.06, topY: 0.42, shoulderY: 0.38, chineY: 0.34, lowerY: 0.31, keelY: 0.29, topW: 0.09, midW: 0.22, botW: 0.26 },
+-        ],
+-        0.82
+-      );
+-      addPart('canopy', canopyLoft);
+-      canopyLoft.dispose();
+-
+-      // Curved titanium A-pillar & canopy center frame tubes
+-      [-1, 1].forEach((side) => {
+-        const pillarTube = createTubeGeometry(
+-          [
+-            [side * 0.24, 0.36, 0.96],
+-            [side * 0.4, 0.55, 0.32],
+-            [side * 0.38, 0.54, -0.58],
+-          ],
+-          0.022,
+-          12,
+-          6
+-        );
+-        addPart('titanium', pillarTube);
+-        pillarTube.dispose();
+-      });
+-
+-      const roofScoopGeo = makeCenteredExtrude(
+-        [
+-          [-1.38, 0.42],
+-          [-0.22, 0.69],
+-          [-0.45, 0.79],
+-          [-1.4, 0.56],
+-        ],
+-        0.22,
+-        0.03,
+-        0.025,
+-        2
+-      );
+-      addPart('secondary', roofScoopGeo);
+-      roofScoopGeo.dispose();
+-
+-      const scoopLipGeo = new THREE.BoxGeometry(0.26, 0.12, 0.08);
+-      addPart('titanium', scoopLipGeo, 0, 0.73, -0.25);
+-      scoopLipGeo.dispose();
+-
+-      // Dorsal Shark-Fin Spine + Louvered Rear Engine Cover + Exposed Curved Titanium Exhaust Headers
+-      const dorsalFinGeo = makeCenteredExtrude(
+-        [
+-          [-2.2, 0.34],
+-          [-0.85, 0.44],
+-          [-1.94, 0.64],
+-          [-2.24, 0.58],
+-        ],
+-        0.06,
+-        0.015,
+-        0.015,
+-        1
+-      );
+-      addPart('secondary', dorsalFinGeo);
+-      dorsalFinGeo.dispose();
+-
+-      const spineGlow = new THREE.BoxGeometry(0.065, 0.04, 1.25);
+-      addPart('accentGlow', spineGlow, 0, 0.57, -1.5, 0.14, 0, 0);
+-      spineGlow.dispose();
+-
+-      const engineBayGeo = new THREE.BoxGeometry(0.66, 0.045, 0.78);
+-      addPart('carbon', engineBayGeo, 0, 0.37, -1.62, 0.14, 0, 0);
+-      engineBayGeo.dispose();
+-      const bayLouverGeo = new THREE.BoxGeometry(0.58, 0.03, 0.07);
+-      [-1.36, -1.5, -1.64, -1.78, -1.92].forEach((lz) =>
+-        addPart('titanium', bayLouverGeo, 0, 0.4 + (-1.36 - lz) * -0.12, lz, 0.24, 0, 0)
+-      );
+-      bayLouverGeo.dispose();
+-
+-      [-1, 1].forEach((side) => {
+-        const exhaustPipe = createTubeGeometry(
+-          [
+-            [side * 0.18, 0.42, -1.35],
+-            [side * 0.34, 0.32, -1.82],
+-            [side * 0.44, 0.14, -2.32],
+-          ],
+-          0.048,
+-          12,
+-          8
+-        );
+-        addPart('titanium', exhaustPipe);
+-        exhaustPipe.dispose();
+-      });
+-
+-      // Triple-Element Vision-GT Active Rear Wing Stack: Lower Beam Wing + Seamless Curved Mainplane + Elevated Cobalt Cascade Foil + Animated DRS Flap + Curved Swan-Neck Pylons & Sculpted Spline Endplates
+-      const wingEndplateGeo = makeSplineExtrude(
+-        [
+-          [-2.48, 0.54],
+-          [-1.76, 0.6],
+-          [-1.88, 1.09],
+-          [-2.52, 1.04],
+-        ],
+-        0.048,
+-        0.014,
+-        0.012,
+-        2
+-      );
+-      const outerEndplateTabGeo = makeSplineExtrude(
+-        [
+-          [-2.44, 0.72],
+-          [-1.9, 0.76],
+-          [-1.98, 1.05],
+-          [-2.48, 1.02],
+-        ],
+-        0.028,
+-        0.008,
+-        0.008,
+-        1
+-      );
+-      const endplateGlowGeo = new THREE.BoxGeometry(0.026, 0.036, 0.44);
+-      const clevisGeo = new THREE.BoxGeometry(0.11, 0.08, 0.34);
+-
+-      [-1, 1].forEach((side) => {
+-        const swanCurve = createTubeGeometry(
+-          [
+-            [side * 0.56, 0.3, -1.65],
+-            [side * 0.62, 0.76, -1.86],
+-            [side * 0.62, 0.96, -2.02],
+-            [side * 0.62, 0.87, -2.08],
+-          ],
+-          0.04,
+-          14,
+-          8
+-        );
+-        addPart('secondary', swanCurve);
+-        swanCurve.dispose();
+-
+-        addPart('titanium', clevisGeo, side * 0.62, 0.88, -2.02);
+-        addPart('secondary', wingEndplateGeo, side * 1.24, 0, 0);
+-        addPart('carbon', outerEndplateTabGeo, side * 1.28, 0, 0);
+-        addPart('accentGlow', endplateGlowGeo, side * 1.3, 0.9, -2.2, 0.08, 0, 0);
+-      });
+-      wingEndplateGeo.dispose();
+-      outerEndplateTabGeo.dispose();
+-      endplateGlowGeo.dispose();
+-      clevisGeo.dispose();
+-
+-      // Element 1: Lower Rear Carbon Beam Wing framing the twin afterburners
+-      const beamWing = createFullSpanWingGeometry([
+-        { x: -0.94, y: 0.45, zFront: -1.96, zBack: -2.26, thick: 0.05 },
+-        { x: -0.45, y: 0.43, zFront: -1.94, zBack: -2.24, thick: 0.058 },
+-        { x: 0.0, y: 0.41, zFront: -1.92, zBack: -2.22, thick: 0.062 },
+-        { x: 0.45, y: 0.43, zFront: -1.94, zBack: -2.24, thick: 0.058 },
+-        { x: 0.94, y: 0.45, zFront: -1.96, zBack: -2.26, thick: 0.05 },
+-      ]);
+-      addPart('carbon', beamWing);
+-      beamWing.dispose();
+-
+-      // Element 2: Continuous Seamless Curved Carbon Mainplane (zero center-cap seam!)
+-      const continuousMainWing = createFullSpanWingGeometry([
+-        { x: -1.21, y: 0.85, zFront: -1.88, zBack: -2.26, thick: 0.072 },
+-        { x: -0.62, y: 0.83, zFront: -1.83, zBack: -2.23, thick: 0.086 },
+-        { x: 0.0, y: 0.81, zFront: -1.8, zBack: -2.22, thick: 0.092 },
+-        { x: 0.62, y: 0.83, zFront: -1.83, zBack: -2.23, thick: 0.086 },
+-        { x: 1.21, y: 0.85, zFront: -1.88, zBack: -2.26, thick: 0.072 },
+-      ]);
+-      addPart('carbon', continuousMainWing);
+-      continuousMainWing.dispose();
+-
+-      // Element 3: Elevated Deep-Cobalt Upper Cascade Foil (clear 0.055m slot gap above mainplane + titanium slot-gap brackets)
+-      const upperCascadeWing = createFullSpanWingGeometry([
+-        { x: -1.2, y: 0.95, zFront: -1.98, zBack: -2.22, thick: 0.044 },
+-        { x: -0.6, y: 0.93, zFront: -1.94, zBack: -2.18, thick: 0.048 },
+-        { x: 0.0, y: 0.91, zFront: -1.92, zBack: -2.16, thick: 0.05 },
+-        { x: 0.6, y: 0.93, zFront: -1.94, zBack: -2.18, thick: 0.048 },
+-        { x: 1.2, y: 0.95, zFront: -1.98, zBack: -2.22, thick: 0.044 },
+-      ]);
+-      addPart('secondary', upperCascadeWing);
+-      upperCascadeWing.dispose();
+-
+-      [-0.86, -0.34, 0.34, 0.86].forEach((bx) => {
+-        addStrutBetween('titanium', bx, 0.84, -2.06, bx, 0.93, -2.08, 0.016);
+-      });
+-
+-      const drsPodGeo = new THREE.BoxGeometry(0.16, 0.09, 0.26);
+-      addPart('titanium', drsPodGeo, 0, 0.91, -2.16);
+-      drsPodGeo.dispose();
+-      const drsPodGlow = new THREE.BoxGeometry(0.1, 0.036, 0.05);
+-      addPart('accentGlow', drsPodGlow, 0, 0.91, -2.31);
+-      drsPodGlow.dispose();
+-
+-      const wingTrim = createTubeGeometry(
+-        [
+-          [-1.18, 0.85, -2.29],
+-          [-0.6, 0.83, -2.26],
+-          [0.0, 0.81, -2.25],
+-          [0.6, 0.83, -2.26],
+-          [1.18, 0.85, -2.29],
+-        ],
+-        0.014,
+-        16,
+-        6
+-      );
+-      addPart('accentGlow', wingTrim);
+-      wingTrim.dispose();
+-
+       // Element 4: Animated Active DRS Upper Carbon Airfoil Flap cleanly separated above cascade foil
+       const drsFlapGeo = trackGeo(
+         createFullSpanWingGeometry([
+@@ -3006,35 +2255,7 @@ export function createHypercarMesh(
+         phase: 0,
+       });
+ 
+-      // 4 Repulsor Turbine Pods + Titanium Suspension Wishbones
+-      [
+-        [-1.08, 1.25, -0.68],
+-        [1.08, 1.25, 0.68],
+-        [-1.16, -1.35, -0.7],
+-        [1.16, -1.35, 0.7],
+-      ].forEach(([px, pz, edgeX]) => {
+-        addTurbinePod(px, pz, -0.16, 1.02);
+-        addUltraPodStruts(px, pz, -0.16, edgeX, -0.1);
+-      });
+-
+-      // Carbon Rear Diffuser + Taillight Bar + Titanium Bezels + Twin Oversized Afterburners
+-      const diffuserGeo = new THREE.BoxGeometry(1.68, 0.08, 0.48);
+-      addPart('carbon', diffuserGeo, 0, -0.125, -2.28, 0.16, 0, 0);
+-      diffuserGeo.dispose();
+-      const diffStrakeGeo = new THREE.BoxGeometry(0.04, 0.18, 0.44);
+-      [-0.64, -0.24, 0.24, 0.64].forEach((sx) => addPart('carbon', diffStrakeGeo, sx, -0.09, -2.31));
+-      diffStrakeGeo.dispose();
+-
+-      const tailBar = new THREE.BoxGeometry(1.58, 0.068, 0.075);
+-      addPart('tailLight', tailBar, 0, 0.2, -2.46);
+-      tailBar.dispose();
+-      const f1RainLight = new THREE.BoxGeometry(0.12, 0.11, 0.07);
+-      addPart('tailLight', f1RainLight, 0, 0.02, -2.47);
+-      f1RainLight.dispose();
+-      const tailBezelGeo = new THREE.TorusGeometry(0.15, 0.026, 8, 18);
+-      [-0.62, 0.62].forEach((tx) => addPart('titanium', tailBezelGeo, tx, 0.2, -2.46));
+-      tailBezelGeo.dispose();
+-
++      // Twin oversized afterburners (animated rotors, irises and plasma rings)
+       const flameGeo = trackGeo(new THREE.ConeGeometry(0.18, 1.3, 14));
+       flameGeo.rotateX(-Math.PI / 2);
+       flameGeo.translate(0, 0, -0.65);
+diff --git a/src/game/hypercarGeometry.ts b/src/game/hypercarGeometry.ts
+new file mode 100644
+index 0000000..c516635
+--- /dev/null
++++ b/src/game/hypercarGeometry.ts
+@@ -0,0 +1,611 @@
++import * as THREE from 'three';
++import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
++import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
++
++/**
++ * High-resolution procedural geometry toolkit for the PHANTOM-V hero model.
++ * Everything here returns plain non-indexed BufferGeometry (position + normal + uv) so it can be pushed
++ * straight into the shared per-material buckets without any extra draw calls.
++ */
++
++const TAU = Math.PI * 2;
++
++/** Uniform Catmull-Rom interpolation of one scalar channel. */
++function cr(v0: number, v1: number, v2: number, v3: number, t: number): number {
++  const t2 = t * t;
++  const t3 = t2 * t;
++  return (
++    0.5 *
++    (2 * v1 + (-v0 + v2) * t + (2 * v0 - 5 * v1 + 4 * v2 - v3) * t2 + (-v0 + 3 * v1 - 3 * v2 + v3) * t3)
++  );
++}
++
++function signedVolume(pos: ArrayLike<number>): number {
++  let vol = 0;
++  for (let i = 0; i < pos.length; i += 9) {
++    const ax = pos[i], ay = pos[i + 1], az = pos[i + 2];
++    const bx = pos[i + 3], by = pos[i + 4], bz = pos[i + 5];
++    const cx = pos[i + 6], cy = pos[i + 7], cz = pos[i + 8];
++    vol += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
++  }
++  return vol / 6;
++}
++
++function flipWinding(pos: number[], uv?: number[]): void {
++  for (let i = 0; i < pos.length; i += 9) {
++    for (let k = 0; k < 3; k++) {
++      const t = pos[i + 3 + k];
++      pos[i + 3 + k] = pos[i + 6 + k];
++      pos[i + 6 + k] = t;
++    }
++  }
++  if (uv) {
++    for (let i = 0; i < uv.length; i += 6) {
++      for (let k = 0; k < 2; k++) {
++        const t = uv[i + 2 + k];
++        uv[i + 2 + k] = uv[i + 4 + k];
++        uv[i + 4 + k] = t;
++      }
++    }
++  }
++}
++
++function finalize(pos: number[], uv: number[] | null, crease: number): THREE.BufferGeometry {
++  let geo = new THREE.BufferGeometry();
++  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
++  const count = pos.length / 3;
++  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv ?? new Array(count * 2).fill(0), 2));
++  geo = toCreasedNormals(geo, crease);
++  return geo;
++}
++
++// ---------------------------------------------------------------------------------------------
++// Smooth super-elliptic fuselage loft (fuselage, nacelles, canopy, wingtip pods, ...)
++// ---------------------------------------------------------------------------------------------
++
++export interface FuselageStation {
++  z: number;
++  /** half width at the beltline */
++  hw: number;
++  yTop: number;
++  /** height of the widest point */
++  yMid: number;
++  yBot: number;
++  cx?: number;
++  /** super-ellipse exponent of the upper / lower half (2 = ellipse, higher = boxier) */
++  nTop?: number;
++  nBot?: number;
++}
++
++interface Ring {
++  cx: number;
++  hw: number;
++  yTop: number;
++  yMid: number;
++  yBot: number;
++  nTop: number;
++  nBot: number;
++}
++
++export interface FuselageOptions {
++  rows?: number;
++  cols?: number;
++  capFront?: boolean;
++  capRear?: boolean;
++  crease?: number;
++}
++
++/**
++ * Spline-interpolated super-elliptic body. phi = 0 is +X (right flank), PI/2 the roof, PI the left flank
++ * and 3PI/2 the keel. Surface points and normals can be sampled at any (z, phi) for decals and hardware.
++ */
++export class Fuselage {
++  readonly zMin: number;
++  readonly zMax: number;
++  private readonly st: FuselageStation[];
++  private readonly opts: FuselageOptions;
++
++  constructor(stations: FuselageStation[], opts: FuselageOptions = {}) {
++    this.st = stations;
++    this.opts = opts;
++    this.zMin = stations[0].z;
++    this.zMax = stations[stations.length - 1].z;
++  }
++
++  ring(z: number): Ring {
++    const st = this.st;
++    const n = st.length;
++    const zc = Math.min(Math.max(z, this.zMin), this.zMax);
++    let i = 0;
++    while (i < n - 2 && zc > st[i + 1].z) i++;
++    const a = st[i];
++    const b = st[i + 1];
++    const t = (zc - a.z) / (b.z - a.z);
++    const p0 = st[Math.max(i - 1, 0)];
++    const p3 = st[Math.min(i + 2, n - 1)];
++    const val = (s: FuselageStation) => [s.cx ?? 0, s.hw, s.yTop, s.yMid, s.yBot, s.nTop ?? 2.6, s.nBot ?? 3.2];
++    const A = val(a);
++    const B = val(b);
++    const P0 = val(p0);
++    const P3 = val(p3);
++    const o = A.map((_, k) => cr(P0[k], A[k], B[k], P3[k], t));
++    return {
++      cx: o[0],
++      hw: Math.max(o[1], 0.002),
++      yTop: o[2],
++      yMid: o[3],
++      yBot: o[4],
++      nTop: Math.max(o[5], 2),
++      nBot: Math.max(o[6], 2),
++    };
++  }
++
++  private surf(z: number, phi: number, r: Ring, out = new THREE.Vector3()): THREE.Vector3 {
++    const c = Math.cos(phi);
++    const s = Math.sin(phi);
++    const n = s >= 0 ? r.nTop : r.nBot;
++    const e = 2 / n;
++    const px = Math.sign(c) * Math.pow(Math.abs(c), e);
++    const py = Math.sign(s) * Math.pow(Math.abs(s), e);
++    const x = r.cx + r.hw * px;
++    const y = r.yMid + (s >= 0 ? r.yTop - r.yMid : r.yMid - r.yBot) * py;
++    return out.set(x, y, z);
++  }
++
++  normal(z: number, phi: number): THREE.Vector3 {
++    const d = 0.012;
++    const zc = Math.min(Math.max(z, this.zMin + d), this.zMax - d);
++    const r = this.ring(zc);
++    const pz1 = this.surf(zc + d, phi, this.ring(zc + d));
++    const pz0 = this.surf(zc - d, phi, this.ring(zc - d));
++    const pp1 = this.surf(zc, phi + d, r);
++    const pp0 = this.surf(zc, phi - d, r);
++    const tz = pz1.sub(pz0);
++    const tp = pp1.sub(pp0);
++    const n = new THREE.Vector3().crossVectors(tp, tz);
++    if (n.lengthSq() < 1e-12) return new THREE.Vector3(0, 1, 0);
++    return n.normalize();
++  }
++
++  /** Surface point, pushed `off` metres along the surface normal. */
++  point(z: number, phi: number, off = 0, out = new THREE.Vector3()): THREE.Vector3 {
++    const r = this.ring(z);
++    this.surf(z, phi, r, out);
++    if (off !== 0) out.addScaledVector(this.normal(z, phi), off);
++    return out;
++  }
++
++  geometry(uvScale = 0.42): THREE.BufferGeometry {
++    const rows = this.opts.rows ?? 150;
++    const cols = this.opts.cols ?? 72;
++    const grid: THREE.Vector3[] = [];
++    let maxPer = 0;
++    for (let r = 0; r <= rows; r++) {
++      const z = this.zMin + ((this.zMax - this.zMin) * r) / rows;
++      const ring = this.ring(z);
++      let per = 0;
++      for (let c = 0; c <= cols; c++) {
++        const p = this.surf(z, (c / cols) * TAU, ring);
++        if (c > 0) per += p.distanceTo(grid[grid.length - 1]);
++        grid.push(p);
++      }
++      maxPer = Math.max(maxPer, per);
++    }
++    const tiles = Math.max(1, Math.round(maxPer * uvScale));
++    const W = cols + 1;
++    const pos: number[] = [];
++    const uv: number[] = [];
++    const push = (i: number, r: number, c: number) => {
++      const p = grid[i];
++      pos.push(p.x, p.y, p.z);
++      uv.push(p.z * uvScale, (c / cols) * tiles);
++      void r;
++    };
++    for (let r = 0; r < rows; r++) {
++      for (let c = 0; c < cols; c++) {
++        const i00 = r * W + c;
++        const i01 = r * W + c + 1;
++        const i10 = (r + 1) * W + c;
++        const i11 = (r + 1) * W + c + 1;
++        push(i00, r, c);
++        push(i01, r, c + 1);
++        push(i11, r + 1, c + 1);
++        push(i00, r, c);
++        push(i11, r + 1, c + 1);
++        push(i10, r + 1, c);
++      }
++    }
++    const cap = (row: number, front: boolean) => {
++      const center = new THREE.Vector3();
++      for (let c = 0; c < cols; c++) center.add(grid[row * W + c]);
++      center.multiplyScalar(1 / cols);
++      for (let c = 0; c < cols; c++) {
++        const a = grid[row * W + c];
++        const b = grid[row * W + c + 1];
++        const [p, q] = front ? [a, b] : [b, a];
++        pos.push(center.x, center.y, center.z, p.x, p.y, p.z, q.x, q.y, q.z);
++        uv.push(0, 0, 0, 0, 0, 0);
++      }
++    };
++    if (this.opts.capFront !== false) cap(rows, true);
++    if (this.opts.capRear !== false) cap(0, false);
++    return finalize(pos, uv, this.opts.crease ?? 0.9);
++  }
++
++  /** A thin decal-like patch hugging the surface (stripes, light lines, shut lines, panel plates). */
++  patch(z0: number, z1: number, phi0: number, phi1: number, off: number, zSeg = 24, phiSeg = 1, uvScale = 0.42): THREE.BufferGeometry {
++    const W = phiSeg + 1;
++    const pts: THREE.Vector3[] = [];
++    const nrm: THREE.Vector3[] = [];
++    for (let r = 0; r <= zSeg; r++) {
++      const z = z0 + ((z1 - z0) * r) / zSeg;
++      for (let c = 0; c <= phiSeg; c++) {
++        const phi = phi0 + ((phi1 - phi0) * c) / phiSeg;
++        const n = this.normal(z, phi);
++        const p = this.point(z, phi, 0);
++        p.addScaledVector(n, off);
++        pts.push(p);
++        nrm.push(n);
++      }
++    }
++    const pos: number[] = [];
++    const nor: number[] = [];
++    const uv: number[] = [];
++    const push = (i: number) => {
++      pos.push(pts[i].x, pts[i].y, pts[i].z);
++      nor.push(nrm[i].x, nrm[i].y, nrm[i].z);
++      uv.push(pts[i].z * uvScale, pts[i].x * uvScale);
++    };
++    for (let r = 0; r < zSeg; r++) {
++      for (let c = 0; c < phiSeg; c++) {
++        const i00 = r * W + c;
++        const i01 = r * W + c + 1;
++        const i10 = (r + 1) * W + c;
++        const i11 = (r + 1) * W + c + 1;
++        push(i00);
++        push(i01);
++        push(i11);
++        push(i00);
++        push(i11);
++        push(i10);
++      }
++    }
++    // orientation sanity: make sure the first triangle faces along the stored normal
++    const a = new THREE.Vector3(pos[0], pos[1], pos[2]);
++    const b = new THREE.Vector3(pos[3], pos[4], pos[5]);
++    const c = new THREE.Vector3(pos[6], pos[7], pos[8]);
++    const face = new THREE.Vector3().crossVectors(b.sub(a), c.sub(a));
++    if (face.dot(new THREE.Vector3(nor[0], nor[1], nor[2])) < 0) {
++      flipWinding(pos, uv);
++      for (let i = 0; i < nor.length; i += 9) {
++        // normals stay per-vertex outward: only vertex order changed, swap their entries as well
++        for (let k = 0; k < 3; k++) {
++          const t = nor[i + 3 + k];
++          nor[i + 3 + k] = nor[i + 6 + k];
++          nor[i + 6 + k] = t;
++        }
++      }
++    }
++    const geo = new THREE.BufferGeometry();
++    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
++    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
++    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
++    return geo;
++  }
++
++  /** Full-circumference band (shut line / belt line) between two stations. */
++  band(z0: number, z1: number, off: number, zSeg = 2, cols = 72): THREE.BufferGeometry {
++    return this.patch(z0, z1, 0, TAU, off, zSeg, cols);
++  }
++}
++
++// ---------------------------------------------------------------------------------------------
++// Airfoil wing loft
++// ---------------------------------------------------------------------------------------------
++
++export interface WingSection {
++  x: number;
++  y: number;
++  zLead: number;
++  zTrail: number;
++  thick: number;
++  camber?: number;
++}
++
++export interface WingOptions {
++  spanRows?: number;
++  chordPts?: number;
++  rootCap?: boolean;
++  tipCap?: boolean;
++  crease?: number;
++}
++
++function nacaHalf(t: number): number {
++  return 0.2969 * Math.sqrt(t) - 0.126 * t - 0.3516 * t * t + 0.2843 * t * t * t - 0.1036 * t * t * t * t;
++}
++const NACA_PEAK = (() => {
++  let m = 0;
++  for (let t = 0; t <= 1; t += 0.005) m = Math.max(m, nacaHalf(t));
++  return m;
++})();
++
++/** Smooth spline-lofted wing: define the right-hand (+X) half; use mirrorX() for the left. */
++export class Wing {
++  private readonly secs: WingSection[];
++  private readonly opts: WingOptions;
++
++  constructor(sections: WingSection[], opts: WingOptions = {}) {
++    this.secs = sections;
++    this.opts = opts;
++  }
++
++  /** u runs 0..(sections-1) */
++  section(u: number): WingSection {
++    const s = this.secs;
++    const n = s.length;
++    const uc = Math.min(Math.max(u, 0), n - 1);
++    const i = Math.min(Math.floor(uc), n - 2);
++    const t = uc - i;
++    const p0 = s[Math.max(i - 1, 0)];
++    const a = s[i];
++    const b = s[i + 1];
++    const p3 = s[Math.min(i + 2, n - 1)];
++    const f = (k: 'x' | 'y' | 'zLead' | 'zTrail' | 'thick') => cr(p0[k], a[k], b[k], p3[k], t);
++    return {
++      x: f('x'),
++      y: f('y'),
++      zLead: f('zLead'),
++      zTrail: f('zTrail'),
++      thick: Math.max(f('thick'), 0.004),
++      camber: cr(p0.camber ?? 0, a.camber ?? 0, b.camber ?? 0, p3.camber ?? 0, t),
++    };
++  }
++
++  /** Point on the wing skin. surf: +1 upper, -1 lower, 0 camber line. u in section index space. */
++  point(u: number, t: number, surf: 1 | -1 | 0 = 1, off = 0, out = new THREE.Vector3()): THREE.Vector3 {
++    const s = this.section(u);
++    const tc = Math.min(Math.max(t, 0), 1);
++    const half = (s.thick * 0.5 * nacaHalf(tc)) / NACA_PEAK;
++    const camber = (s.camber ?? 0) * 4 * tc * (1 - tc);
++    return out.set(s.x, s.y + camber + surf * (half + off), s.zLead + (s.zTrail - s.zLead) * tc);
++  }
++
++  geometry(): THREE.BufferGeometry {
++    const K = this.opts.chordPts ?? 26;
++    const segs = this.secs.length - 1;
++    const per = this.opts.spanRows ?? 10;
++    const rowsN = segs * per;
++    const M = K * 2;
++    const rings: THREE.Vector3[][] = [];
++    for (let r = 0; r <= rowsN; r++) {
++      const u = (r / rowsN) * segs;
++      const ring: THREE.Vector3[] = [];
++      for (let k = 0; k <= K; k++) {
++        const t = (1 - Math.cos((Math.PI * k) / K)) / 2;
++        ring.push(this.point(u, t, 1));
++      }
++      for (let k = K - 1; k >= 1; k--) {
++        const t = (1 - Math.cos((Math.PI * k) / K)) / 2;
++        ring.push(this.point(u, t, -1));
++      }
++      rings.push(ring);
++    }
++    const pos: number[] = [];
++    const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) =>
++      pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
++    for (let r = 0; r < rowsN; r++) {
++      for (let i = 0; i < M; i++) {
++        const j = (i + 1) % M;
++        tri(rings[r][i], rings[r + 1][i], rings[r + 1][j]);
++        tri(rings[r][i], rings[r + 1][j], rings[r][j]);
++      }
++    }
++    const capFan = (ring: THREE.Vector3[], reverse: boolean) => {
++      const c = new THREE.Vector3();
++      ring.forEach((p) => c.add(p));
++      c.multiplyScalar(1 / ring.length);
++      for (let i = 0; i < M; i++) {
++        const a = ring[i];
++        const b = ring[(i + 1) % M];
++        if (reverse) tri(c, b, a);
++        else tri(c, a, b);
++      }
++    };
++    const bodyEnd = pos.length;
++    capFan(rings[rowsN], false);
++    const tipEnd = pos.length;
++    capFan(rings[0], true);
++    // Pick winding from the closed solid, then drop the caps that were not asked for.
++    if (signedVolume(pos) < 0) flipWinding(pos);
++    let out = pos;
++    if (this.opts.rootCap === false) out = out.slice(0, tipEnd);
++    if (this.opts.tipCap === false) out = out.slice(0, bodyEnd).concat(out.slice(tipEnd));
++    return finalize(out, null, this.opts.crease ?? 0.95);
++  }
++}
++
++// ---------------------------------------------------------------------------------------------
++// Small helpers
++// ---------------------------------------------------------------------------------------------
++
++/** Clone, optionally transform, and mirror across X with correct winding and normals. */
++export function mirrorX(src: THREE.BufferGeometry): THREE.BufferGeometry {
++  const g = src.index ? src.toNonIndexed() : src.clone();
++  const pos = g.attributes.position;
++  const nor = g.attributes.normal;
++  const uv = g.attributes.uv;
++  for (let i = 0; i < pos.count; i++) {
++    pos.setX(i, -pos.getX(i));
++    if (nor) nor.setX(i, -nor.getX(i));
++  }
++  const swap = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined) => {
++    if (!attr) return;
++    const sz = attr.itemSize;
++    for (let i = 0; i < attr.count; i += 3) {
++      for (let k = 0; k < sz; k++) {
++        const a = attr.getComponent(i + 1, k);
++        const b = attr.getComponent(i + 2, k);
++        attr.setComponent(i + 1, k, b);
++        attr.setComponent(i + 2, k, a);
++      }
++    }
++  };
++  swap(pos);
++  swap(nor);
++  swap(uv);
++  return g;
++}
++
++export function transformed(
++  src: THREE.BufferGeometry,
++  px = 0,
++  py = 0,
++  pz = 0,
++  rx = 0,
++  ry = 0,
++  rz = 0,
++  sx = 1,
++  sy = 1,
++  sz = 1
++): THREE.BufferGeometry {
++  const g = src.index ? src.toNonIndexed() : src.clone();
++  const m = new THREE.Matrix4().compose(
++    new THREE.Vector3(px, py, pz),
++    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
++    new THREE.Vector3(sx, sy, sz)
++  );
++  g.applyMatrix4(m);
++  return g;
++}
++
++export function roundedBox(w: number, h: number, d: number, radius = 0.012, segments = 3): THREE.BufferGeometry {
++  const r = Math.min(radius, w * 0.49, h * 0.49, d * 0.49);
++  return new RoundedBoxGeometry(w, h, d, segments, r);
++}
++
++export function tubeGeo(
++  points: [number, number, number][],
++  radius: number,
++  tubular = 24,
++  radial = 8,
++  closed = false
++): THREE.BufferGeometry {
++  const curve = new THREE.CatmullRomCurve3(
++    points.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
++    closed,
++    'catmullrom',
++    0.5
++  );
++  const geo = new THREE.TubeGeometry(curve, tubular, radius, radial, closed);
++  return geo;
++}
++
++/** Coil spring along +Y starting at the origin. */
++export function helixGeo(radius: number, length: number, turns: number, tubeR: number, radial = 6): THREE.BufferGeometry {
++  const perTurn = 14;
++  const n = Math.max(2, Math.round(turns * perTurn));
++  const pts: [number, number, number][] = [];
++  for (let i = 0; i <= n; i++) {
++    const a = (i / perTurn) * TAU;
++    pts.push([Math.cos(a) * radius, (length * i) / n, Math.sin(a) * radius]);
++  }
++  return tubeGeo(pts, tubeR, n * 2, radial);
++}
++
++/** Pitched turbine fan lying in the XZ plane (axis +Y). */
++export function fanGeo(radius: number, hubRadius: number, blades: number, thickness: number, pitch: number): THREE.BufferGeometry {
++  const len = radius - hubRadius;
++  const shape = new THREE.Shape();
++  shape.moveTo(0, -len * 0.16);
++  shape.lineTo(len, -len * 0.07);
++  shape.lineTo(len * 1.0, len * 0.11);
++  shape.lineTo(0, len * 0.17);
++  shape.closePath();
++  const blade = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
++  blade.translate(hubRadius * 0.85, 0, -thickness / 2);
++  blade.rotateX(-Math.PI / 2);
++  blade.rotateX(pitch);
++  const parts: THREE.BufferGeometry[] = [];
++  for (let i = 0; i < blades; i++) {
++    const g = blade.clone();
++    g.rotateY((i / blades) * TAU);
++    parts.push(g);
++  }
++  blade.dispose();
++  const hub = new THREE.CylinderGeometry(hubRadius, hubRadius * 1.15, thickness * 3.2, 20);
++  parts.push(hub);
++  const normalized = parts.map((p) => {
++    const g = p.index ? p.toNonIndexed() : p;
++    for (const name of Object.keys(g.attributes)) {
++      if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
++    }
++    if (!g.attributes.normal) g.computeVertexNormals();
++    return g;
++  });
++  const merged = mergeGeometries(normalized, false);
++  normalized.forEach((g) => g.dispose());
++  return merged ?? new THREE.BufferGeometry();
++}
++
++/** Orientation that sends local +Y onto a surface normal. */
++export function eulerFromNormal(n: THREE.Vector3, spin = 0): THREE.Euler {
++  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
++  if (spin !== 0) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spin));
++  return new THREE.Euler().setFromQuaternion(q);
++}
++
++/** Debug helper: triangle count of a geometry. */
++export function triCount(g: THREE.BufferGeometry): number {
++  return g.index ? g.index.count / 3 : g.attributes.position.count / 3;
++}
++
++/** Stamp one template geometry at many transforms and return a single merged geometry. */
++export function scatterGeo(template: THREE.BufferGeometry, mats: THREE.Matrix4[]): THREE.BufferGeometry {
++  const t = template.index ? template.toNonIndexed() : template;
++  if (!t.attributes.normal) t.computeVertexNormals();
++  const tp = t.attributes.position;
++  const tn = t.attributes.normal;
++  const tu = t.attributes.uv;
++  const n = tp.count;
++  const pos = new Float32Array(mats.length * n * 3);
++  const nor = new Float32Array(mats.length * n * 3);
++  const uv = new Float32Array(mats.length * n * 2);
++  const v = new THREE.Vector3();
++  const nm = new THREE.Matrix3();
++  mats.forEach((m, mi) => {
++    nm.getNormalMatrix(m);
++    for (let i = 0; i < n; i++) {
++      v.fromBufferAttribute(tp, i).applyMatrix4(m);
++      pos.set([v.x, v.y, v.z], (mi * n + i) * 3);
++      v.fromBufferAttribute(tn, i).applyMatrix3(nm).normalize();
++      nor.set([v.x, v.y, v.z], (mi * n + i) * 3);
++      if (tu) uv.set([tu.getX(i), tu.getY(i)], (mi * n + i) * 2);
++    }
++  });
++  if (t !== template) t.dispose();
++  const g = new THREE.BufferGeometry();
++  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
++  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
++  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
++  return g;
++}
++
++/** Cylinder strut between two points. */
++export function strutGeo(a: THREE.Vector3, b: THREE.Vector3, r: number, seg = 12, rEnd = r): THREE.BufferGeometry {
++  const len = a.distanceTo(b);
++  const g = new THREE.CylinderGeometry(rEnd, r, Math.max(len, 0.001), seg, 1);
++  const dir = b.clone().sub(a).normalize();
++  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
++  g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
++  return g;
++}
++
++/** Helical coil spring wrapped around the segment a->b. */
++export function springBetween(a: THREE.Vector3, b: THREE.Vector3, radius: number, turns: number, tubeR: number): THREE.BufferGeometry {
++  const len = a.distanceTo(b);
++  const g = helixGeo(radius, len, turns, tubeR, 6);
++  const dir = b.clone().sub(a).normalize();
++  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
++  g.translate(a.x, a.y, a.z);
++  return g;
++}
+diff --git a/src/game/phantomHero.ts b/src/game/phantomHero.ts
+new file mode 100644
+index 0000000..2972d8f
+--- /dev/null
++++ b/src/game/phantomHero.ts
+@@ -0,0 +1,606 @@
++import * as THREE from 'three';
++import {
++  Fuselage,
++  Wing,
++  mirrorX,
++  transformed,
++  roundedBox,
++  tubeGeo,
++  fanGeo,
++  scatterGeo,
++  strutGeo,
++  springBetween,
++} from './hypercarGeometry';
++
++export type HeroBucket =
++  | 'hull'
++  | 'secondary'
++  | 'carbon'
++  | 'titanium'
++  | 'cockpitInterior'
++  | 'canopy'
++  | 'accentGlow'
++  | 'headlight'
++  | 'tailLight';
++
++export interface HeroSink {
++  /** Push finished model-space geometry into a material bucket. The sink takes ownership (disposes the source). */
++  add(bucket: HeroBucket, geo: THREE.BufferGeometry, uv?: 'box' | 'keep'): void;
++}
++
++export const PHANTOM_POD_SPOTS: [number, number][] = [
++  [-1.38, 0.75],
++  [1.38, 0.75],
++  [-1.08, -1.4],
++  [1.08, -1.4],
++];
++
++const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
++const UP = new THREE.Vector3(0, 1, 0);
++
++/**
++ * PHANTOM-V flagship: every surface is a spline-lofted, tessellated skin (no flat boxes for the main shapes),
++ * with panel shut lines, rivets, louvers, suspension springs and fan-faced intakes layered on top.
++ * Colour roles are unchanged: hull = crimson, secondary = pearl white, carbon, titanium, ice-cyan glow.
++ */
++export function buildPhantomHero(sink: HeroSink): void {
++  const add = (b: HeroBucket, g: THREE.BufferGeometry, uv: 'box' | 'keep' = 'box') => sink.add(b, g, uv);
++  const both = (b: HeroBucket, g: THREE.BufferGeometry, uv: 'box' | 'keep' = 'box') => {
++    add(b, mirrorX(g), uv);
++    add(b, g, uv);
++  };
++
++  const rivetMats: THREE.Matrix4[] = [];
++  const boltMats: THREE.Matrix4[] = [];
++  const _q = new THREE.Quaternion();
++  const _one = new THREE.Vector3(1, 1, 1);
++  const stamp = (list: THREE.Matrix4[], p: THREE.Vector3, n: THREE.Vector3, s = 1) => {
++    _q.setFromUnitVectors(UP, n);
++    list.push(new THREE.Matrix4().compose(p, _q, _one.clone().multiplyScalar(s)));
++  };
++
++  // =============================================================================================
++  // 1. FUSELAGE (crimson clearcoat skin)
++  // =============================================================================================
++  const hull = new Fuselage(
++    [
++      { z: -2.3, hw: 0.58, yTop: 0.34, yMid: 0.12, yBot: -0.1, nTop: 2.8, nBot: 3.6 },
++      { z: -1.75, hw: 0.6, yTop: 0.42, yMid: 0.14, yBot: -0.12 },
++      { z: -1.0, hw: 0.63, yTop: 0.44, yMid: 0.15, yBot: -0.13 },
++      { z: -0.4, hw: 0.64, yTop: 0.36, yMid: 0.14, yBot: -0.14 },
++      { z: 0.3, hw: 0.62, yTop: 0.34, yMid: 0.13, yBot: -0.14 },
++      { z: 0.9, hw: 0.54, yTop: 0.34, yMid: 0.11, yBot: -0.13 },
++      { z: 1.45, hw: 0.36, yTop: 0.24, yMid: 0.08, yBot: -0.12 },
++      { z: 2.0, hw: 0.17, yTop: 0.13, yMid: 0.04, yBot: -0.1 },
++      { z: 2.46, hw: 0.03, yTop: 0.05, yMid: 0.02, yBot: -0.05 },
++    ],
++    { rows: 190, cols: 84 }
++  );
++  add('hull', hull.geometry());
++
++  // Panel shut lines on both flanks (dark carbon hairlines) + rivets along them
++  const shutZ = [-1.95, -1.5, -0.95, 0.5, 0.95, 1.35];
++  shutZ.forEach((z) => {
++    add('carbon', hull.patch(z - 0.006, z + 0.006, -0.62, 1.0, 0.004, 1, 24), 'keep');
++    add('carbon', hull.patch(z - 0.006, z + 0.006, Math.PI - 1.0, Math.PI + 0.62, 0.004, 1, 24), 'keep');
++    for (let k = 0; k < 14; k++) {
++      const phi = -0.55 + (k / 13) * 1.5;
++      [phi, Math.PI - phi].forEach((ph) => {
++        const p = hull.point(z + 0.03, ph, 0.002);
++        stamp(rivetMats, p, hull.normal(z + 0.03, ph));
++      });
++    }
++  });
++  // Longitudinal panel seam along each flank and the keel
++  [0.62, Math.PI - 0.62].forEach((phi) =>
++    add('carbon', hull.patch(-2.2, 1.7, phi - 0.006, phi + 0.006, 0.004, 80, 1), 'keep')
++  );
++
++  // Ice-cyan light blades, broken into segments
++  const bladeZ: [number, number][] = [
++    [-2.05, -1.55],
++    [-1.45, -0.75],
++    [-0.65, 0.2],
++    [0.3, 0.9],
++    [1.0, 1.55],
++  ];
++  bladeZ.forEach(([z0, z1]) => {
++    [0.2, Math.PI - 0.2].forEach((phi) =>
++      add('accentGlow', hull.patch(z0, z1, phi - 0.045, phi + 0.045, 0.007, 20, 1), 'keep')
++    );
++  });
++
++  // Pearl-white nose stripes converging toward the tip, plus a thin crimson-on-white pinstripe
++  add('secondary', hull.patch(1.0, 2.4, Math.PI / 2 - 0.2, Math.PI / 2 + 0.2, 0.006, 40, 4), 'keep');
++  add('carbon', hull.patch(1.0, 2.4, Math.PI / 2 - 0.012, Math.PI / 2 + 0.012, 0.009, 40, 1), 'keep');
++
++  // Dark cockpit tub visible through the glass
++  add('cockpitInterior', hull.patch(-0.72, 1.12, Math.PI / 2 - 0.9, Math.PI / 2 + 0.9, 0.004, 40, 14), 'keep');
++
++  // =============================================================================================
++  // 2. CANOPY (glass bubble + frame)
++  // =============================================================================================
++  const canopy = new Fuselage(
++    [
++      { z: -0.9, hw: 0.2, yTop: 0.5, yMid: 0.36, yBot: 0.3, nTop: 2.4, nBot: 6 },
++      { z: -0.3, hw: 0.33, yTop: 0.74, yMid: 0.46, yBot: 0.3 },
++      { z: 0.3, hw: 0.37, yTop: 0.76, yMid: 0.44, yBot: 0.3 },
++      { z: 0.85, hw: 0.3, yTop: 0.58, yMid: 0.38, yBot: 0.3 },
++      { z: 1.28, hw: 0.08, yTop: 0.36, yMid: 0.32, yBot: 0.3 },
++    ],
++    { rows: 110, cols: 56 }
++  );
++  add('canopy', canopy.geometry());
++
++  const spine: [number, number, number][] = [];
++  for (let i = 0; i <= 12; i++) {
++    const z = -0.85 + (i / 12) * 2.1;
++    const p = canopy.point(z, Math.PI / 2, 0.008);
++    spine.push([p.x, p.y, p.z]);
++  }
++  add('secondary', tubeGeo(spine, 0.03, 60, 10));
++  [0.42, Math.PI - 0.42].forEach((phi) => {
++    const rail: [number, number, number][] = [];
++    for (let i = 0; i <= 12; i++) {
++      const z = -0.8 + (i / 12) * 2.0;
++      const p = canopy.point(z, phi, 0.006);
++      rail.push([p.x, p.y, p.z]);
++    }
++    add('titanium', tubeGeo(rail, 0.017, 60, 8));
++  });
++  [-0.35, 0.4, 0.82].forEach((z) => {
++    const rib: [number, number, number][] = [];
++    for (let i = 0; i <= 10; i++) {
++      const phi = 0.22 + (i / 10) * (Math.PI - 0.44);
++      const p = canopy.point(z, phi, 0.006);
++      rib.push([p.x, p.y, p.z]);
++    }
++    add('titanium', tubeGeo(rib, 0.014, 40, 8));
++  });
++  // Roll hoop behind the canopy
++  const hoop: [number, number, number][] = [];
++  for (let i = 0; i <= 14; i++) {
++    const a = (i / 14) * Math.PI;
++    hoop.push([Math.cos(a) * 0.3, 0.34 + Math.sin(a) * 0.46, -0.92]);
++  }
++  add('titanium', tubeGeo(hoop, 0.026, 56, 10));
++
++  // =============================================================================================
++  // 3. SHOULDER NACELLES + ARMOUR SHELLS
++  // =============================================================================================
++  const nacelle = new Fuselage(
++    [
++      { cx: 0.8, z: -1.65, hw: 0.1, yTop: 0.33, yMid: 0.26, yBot: 0.08, nTop: 2.5, nBot: 3 },
++      { cx: 0.8, z: -0.9, hw: 0.19, yTop: 0.38, yMid: 0.26, yBot: 0.07 },
++      { cx: 0.8, z: 0.0, hw: 0.22, yTop: 0.4, yMid: 0.27, yBot: 0.06 },
++      { cx: 0.8, z: 0.85, hw: 0.2, yTop: 0.36, yMid: 0.25, yBot: 0.06 },
++      { cx: 0.8, z: 1.32, hw: 0.15, yTop: 0.3, yMid: 0.22, yBot: 0.08 },
++    ],
++    { rows: 120, cols: 56 }
++  );
++  both('secondary', nacelle.geometry());
++
++  const shell = new Fuselage(
++    [
++      { cx: 0.8, z: -1.1, hw: 0.12, yTop: 0.42, yMid: 0.36, yBot: 0.28, nTop: 2.8, nBot: 6 },
++      { cx: 0.8, z: -0.7, hw: 0.21, yTop: 0.52, yMid: 0.42, yBot: 0.27 },
++      { cx: 0.8, z: -0.1, hw: 0.26, yTop: 0.56, yMid: 0.43, yBot: 0.27 },
++      { cx: 0.8, z: 0.4, hw: 0.22, yTop: 0.5, yMid: 0.4, yBot: 0.27 },
++      { cx: 0.8, z: 0.62, hw: 0.12, yTop: 0.42, yMid: 0.36, yBot: 0.28 },
++    ],
++    { rows: 90, cols: 48 }
++  );
++  both('hull', shell.geometry());
++
++  // Armour shell details (mirrored by iterating sides)
++  [1, -1].forEach((side) => {
++    const sx = (p: THREE.Vector3) => (side === 1 ? p : V(-p.x, p.y, p.z));
++    const sn = (n: THREE.Vector3) => (side === 1 ? n : V(-n.x, n.y, n.z));
++    // vent slats on the shell roof
++    for (let k = 0; k < 7; k++) {
++      const z = -0.55 + k * 0.09;
++      const p = sx(shell.point(z, Math.PI / 2, 0.006));
++      const slat = roundedBox(0.2, 0.014, 0.036, 0.006, 2);
++      add('titanium', transformed(slat, p.x, p.y, p.z, -0.1, 0, 0));
++      slat.dispose();
++    }
++    // bolts on shell flanks
++    for (let k = 0; k < 6; k++) {
++      const z = -0.7 + k * 0.2;
++      const ph = side === 1 ? 0.35 : Math.PI - 0.35;
++      void ph;
++      const p = sx(shell.point(z, 0.35, 0.002));
++      stamp(boltMats, p, sn(shell.normal(z, 0.35)), 1.4);
++    }
++    // cyan cooling rail down the nacelle flank
++    const rail: [number, number, number][] = [];
++    for (let i = 0; i <= 10; i++) {
++      const z = -1.0 + (i / 10) * 1.6;
++      const p = sx(nacelle.point(z, 0.05, 0.012));
++      rail.push([p.x, p.y, p.z]);
++    }
++    add('accentGlow', tubeGeo(rail, 0.014, 50, 6));
++
++    // intake: titanium lip ring + carbon throat + turbine fan facing forward
++    const cx = side * 0.8;
++    const lip = new THREE.TorusGeometry(0.115, 0.02, 12, 40);
++    lip.scale(1, 0.85, 1);
++    add('titanium', transformed(lip, cx, 0.2, 1.335));
++    lip.dispose();
++    const throat = new THREE.CircleGeometry(0.108, 40);
++    throat.scale(1, 0.85, 1);
++    add('carbon', transformed(throat, cx, 0.2, 1.338));
++    throat.dispose();
++    const fan = fanGeo(0.1, 0.03, 12, 0.008, 0.55);
++    // fan axis is +Y; turn it to face +Z
++    add('titanium', transformed(fan, cx, 0.2, 1.346, Math.PI / 2, 0, 0, 1, 1, 0.85));
++    fan.dispose();
++  });
++
++  // =============================================================================================
++  // 4. DORSAL SENSOR SPINE + VERNIERS
++  // =============================================================================================
++  const dorsal = new Fuselage(
++    [
++      { z: -1.95, hw: 0.22, yTop: 0.62, yMid: 0.5, yBot: 0.38, nTop: 2.6, nBot: 5 },
++      { z: -1.5, hw: 0.28, yTop: 0.72, yMid: 0.54, yBot: 0.38 },
++      { z: -0.95, hw: 0.28, yTop: 0.74, yMid: 0.54, yBot: 0.38 },
++      { z: -0.5, hw: 0.18, yTop: 0.56, yMid: 0.46, yBot: 0.38 },
++    ],
++    { rows: 80, cols: 48 }
++  );
++  add('carbon', dorsal.geometry());
++  // sensor eye
++  const eyeRing = new THREE.TorusGeometry(0.15, 0.03, 14, 40);
++  add('accentGlow', transformed(eyeRing, 0, 0.64, -0.7));
++  eyeRing.dispose();
++  const eyeLens = new THREE.CylinderGeometry(0.105, 0.115, 0.07, 32);
++  eyeLens.rotateX(Math.PI / 2);
++  add('headlight', transformed(eyeLens, 0, 0.64, -0.71));
++  eyeLens.dispose();
++  const eyeCore = new THREE.SphereGeometry(0.05, 18, 12);
++  add('titanium', transformed(eyeCore, 0, 0.64, -0.67, 0, 0, 0, 1, 1, 0.5));
++  eyeCore.dispose();
++  // louvers across the rear deck
++  for (let k = 0; k < 7; k++) {
++    const z = -1.0 - k * 0.11;
++    const slat = roundedBox(0.4, 0.016, 0.045, 0.007, 2);
++    add('titanium', transformed(slat, 0, 0.76 - k * 0.012, z, 0.18, 0, 0));
++    slat.dispose();
++  }
++  // twin verniers
++  [-1, 1].forEach((s) => {
++    const body = new THREE.CylinderGeometry(0.058, 0.07, 0.34, 24);
++    body.rotateX(Math.PI / 2);
++    add('titanium', transformed(body, s * 0.34, 0.6, -1.65));
++    body.dispose();
++    const bell = new THREE.CylinderGeometry(0.07, 0.105, 0.14, 24, 1, true);
++    bell.rotateX(Math.PI / 2);
++    add('carbon', transformed(bell, s * 0.34, 0.6, -1.9));
++    bell.dispose();
++    const glow = new THREE.CircleGeometry(0.06, 20);
++    glow.rotateY(Math.PI);
++    add('accentGlow', transformed(glow, s * 0.34, 0.6, -1.9));
++    glow.dispose();
++    const band = new THREE.TorusGeometry(0.066, 0.01, 8, 24);
++    add('accentGlow', transformed(band, s * 0.34, 0.6, -1.72));
++    band.dispose();
++  });
++
++  // =============================================================================================
++  // 5. WINGS (spline-lofted airfoils)
++  // =============================================================================================
++  const mainWing = new Wing(
++    [
++      { x: 0.55, y: 0.09, zLead: 0.26, zTrail: -0.68, thick: 0.14, camber: 0.012 },
++      { x: 1.06, y: 0.19, zLead: 0.5, zTrail: -0.36, thick: 0.105, camber: 0.014 },
++      { x: 1.48, y: 0.21, zLead: 0.76, zTrail: -0.04, thick: 0.082, camber: 0.012 },
++      { x: 1.9, y: 0.14, zLead: 0.96, zTrail: 0.16, thick: 0.058, camber: 0.008 },
++    ],
++    { spanRows: 14, chordPts: 30 }
++  );
++  both('secondary', mainWing.geometry());
++
++  const aftWing = new Wing(
++    [
++      { x: 0.55, y: -0.01, zLead: -0.42, zTrail: -1.18, thick: 0.095 },
++      { x: 1.16, y: 0.02, zLead: -0.78, zTrail: -1.36, thick: 0.068 },
++      { x: 1.66, y: 0.05, zLead: -1.04, zTrail: -1.5, thick: 0.044 },
++    ],
++    { spanRows: 12, chordPts: 26 }
++  );
++  both('hull', aftWing.geometry());
++
++  const flap = new Wing(
++    [
++      { x: 0.84, y: 0.12, zLead: -0.6, zTrail: -0.82, thick: 0.04 },
++      { x: 1.76, y: 0.16, zLead: 0.02, zTrail: -0.17, thick: 0.032 },
++    ],
++    { spanRows: 14, chordPts: 16 }
++  );
++  both('carbon', flap.geometry());
++
++  // wing ribs, vortex generators and leading-edge light tube
++  const ribU = [0.3, 0.7, 1.1, 1.5, 1.9, 2.3, 2.7];
++  const ribGeos: THREE.BufferGeometry[] = [];
++  ribU.forEach((u) => {
++    const pts: [number, number, number][] = [];
++    for (let i = 0; i <= 8; i++) {
++      const p = mainWing.point(u, 0.1 + (i / 8) * 0.62, 1, 0.003);
++      pts.push([p.x, p.y, p.z]);
++    }
++    ribGeos.push(tubeGeo(pts, 0.0065, 16, 5));
++  });
++  ribGeos.forEach((g) => both('carbon', g));
++  for (let k = 0; k < 9; k++) {
++    const u = 0.35 + k * 0.28;
++    const p = mainWing.point(u, 0.22, 1, 0.002);
++    const g = roundedBox(0.012, 0.045, 0.07, 0.004, 1);
++    both('titanium', transformed(g, p.x, p.y + 0.02, p.z, 0, 0.5, 0));
++    g.dispose();
++  }
++  const leading: [number, number, number][] = [];
++  for (let i = 0; i <= 12; i++) {
++    const p = mainWing.point(0.1 + (i / 12) * 2.85, 0.0, 0);
++    leading.push([p.x, p.y, p.z + 0.018]);
++  }
++  both('accentGlow', tubeGeo(leading, 0.02, 70, 8));
++
++  // ---- Wingtip torpedo pods
++  const tip = new Fuselage(
++    [
++      { cx: 1.92, z: -0.26, hw: 0.04, yTop: 0.2, yMid: 0.13, yBot: 0.06, nTop: 2.2, nBot: 2.4 },
++      { cx: 1.92, z: 0.24, hw: 0.115, yTop: 0.25, yMid: 0.14, yBot: 0.03 },
++      { cx: 1.92, z: 0.9, hw: 0.115, yTop: 0.25, yMid: 0.14, yBot: 0.03 },
++      { cx: 1.92, z: 1.34, hw: 0.035, yTop: 0.17, yMid: 0.14, yBot: 0.11 },
++    ],
++    { rows: 80, cols: 40 }
++  );
++  both('hull', tip.geometry());
++  const tipRing = new THREE.TorusGeometry(0.12, 0.022, 10, 36);
++  both('accentGlow', transformed(tipRing, 1.92, 0.14, 1.06));
++  tipRing.dispose();
++  const needle = new THREE.CylinderGeometry(0.008, 0.026, 0.42, 12);
++  needle.rotateX(Math.PI / 2);
++  both('titanium', transformed(needle, 1.92, 0.14, 1.5));
++  needle.dispose();
++  const tipFin = new Wing(
++    [
++      { x: 0.0, y: 0.2, zLead: 0.55, zTrail: -0.2, thick: 0.045 },
++      { x: 0.3, y: 0.2, zLead: 0.4, zTrail: -0.18, thick: 0.03 },
++    ],
++    { spanRows: 6, chordPts: 14 }
++  );
++  const tipFinGeo = tipFin.geometry();
++  both('carbon', transformed(tipFinGeo, 1.98, 0, 0, 0, 0, Math.PI / 2 - 0.28));
++  tipFinGeo.dispose();
++
++  // =============================================================================================
++  // 6. CANARDS + SPLITTER (nose)
++  // =============================================================================================
++  const splitter = new Wing(
++    [
++      { x: 0.0, y: -0.17, zLead: 2.46, zTrail: 1.42, thick: 0.05 },
++      { x: 0.5, y: -0.165, zLead: 2.34, zTrail: 1.46, thick: 0.045 },
++      { x: 0.86, y: -0.13, zLead: 2.06, zTrail: 1.56, thick: 0.04 },
++    ],
++    { spanRows: 14, chordPts: 22, rootCap: false }
++  );
++  both('carbon', splitter.geometry());
++  const canard = new Wing(
++    [
++      { x: 0.5, y: -0.02, zLead: 2.08, zTrail: 1.62, thick: 0.055 },
++      { x: 1.12, y: 0.04, zLead: 1.88, zTrail: 1.56, thick: 0.038 },
++    ],
++    { spanRows: 14, chordPts: 20 }
++  );
++  both('hull', canard.geometry());
++  // nose lamps: projector lens + housing
++  [1, -1].forEach((s) => {
++    const hous = new THREE.CylinderGeometry(0.058, 0.07, 0.06, 28);
++    hous.rotateX(Math.PI / 2 - 0.18);
++    add('titanium', transformed(hous, s * 0.27, 0.07, 1.8, 0, s * -0.3, 0));
++    hous.dispose();
++    const lens = new THREE.SphereGeometry(0.045, 20, 12);
++    add('headlight', transformed(lens, s * 0.285, 0.075, 1.835, 0, 0, 0, 1, 1, 0.55));
++    lens.dispose();
++    const drl = roundedBox(0.3, 0.032, 0.05, 0.012, 2);
++    add('headlight', transformed(drl, s * 0.42, 0.115, 1.7, 0.14, s * -0.34, s * -0.1));
++    drl.dispose();
++  });
++  const slit = roundedBox(0.34, 0.03, 0.06, 0.012, 2);
++  add('accentGlow', transformed(slit, 0, 0.0, 2.34));
++  slit.dispose();
++
++  // =============================================================================================
++  // 7. V-TAIL
++  // =============================================================================================
++  const finMain = new Wing(
++    [
++      { x: 0.0, y: 0, zLead: -1.36, zTrail: -2.24, thick: 0.1 },
++      { x: 0.4, y: 0, zLead: -1.62, zTrail: -2.28, thick: 0.075 },
++      { x: 0.78, y: 0, zLead: -1.9, zTrail: -2.36, thick: 0.048 },
++    ],
++    { spanRows: 14, chordPts: 24 }
++  );
++  const finTip = new Wing(
++    [
++      { x: 0.76, y: 0, zLead: -1.88, zTrail: -2.38, thick: 0.054 },
++      { x: 0.92, y: 0, zLead: -2.0, zTrail: -2.44, thick: 0.03 },
++    ],
++    { spanRows: 6, chordPts: 16 }
++  );
++  const cant = Math.PI / 2 - 0.46;
++  const finA = finMain.geometry();
++  const finB = finTip.geometry();
++  both('hull', transformed(finA, 0.72, 0.24, 0, 0, 0, cant));
++  both('secondary', transformed(finB, 0.72, 0.24, 0, 0, 0, cant));
++  finA.dispose();
++  finB.dispose();
++  // trim light tube up the fin trailing edge
++  const trim: [number, number, number][] = [];
++  for (let i = 0; i <= 8; i++) {
++    const a = finMain.point((i / 8) * 2, 0.97, 0);
++    trim.push([0.72 + a.x * Math.cos(cant), 0.24 + a.x * Math.sin(cant), a.z]);
++  }
++  both('accentGlow', tubeGeo(trim, 0.012, 40, 6));
++  // horizontal tailplane winglets
++  const tailPlane = new Wing(
++    [
++      { x: 0.72, y: 0.24, zLead: -1.7, zTrail: -2.22, thick: 0.058 },
++      { x: 1.32, y: 0.21, zLead: -1.94, zTrail: -2.28, thick: 0.042 },
++    ],
++    { spanRows: 8, chordPts: 18 }
++  );
++  both('carbon', tailPlane.geometry());
++
++  // =============================================================================================
++  // 8. UNDERBODY, DIFFUSER, TAIL LIGHTS
++  // =============================================================================================
++  const floorShape = new THREE.Shape();
++  const fp: [number, number][] = [
++    [0, 2.15],
++    [0.45, 1.8],
++    [0.8, 1.1],
++    [0.86, 0.2],
++    [0.84, -0.9],
++    [0.78, -1.7],
++    [0.62, -2.12],
++    [-0.62, -2.12],
++    [-0.78, -1.7],
++    [-0.84, -0.9],
++    [-0.86, 0.2],
++    [-0.8, 1.1],
++    [-0.45, 1.8],
++  ];
++  fp.forEach(([x, z], i) => (i === 0 ? floorShape.moveTo(x, -z) : floorShape.lineTo(x, -z)));
++  floorShape.closePath();
++  const floor = new THREE.ExtrudeGeometry(floorShape, {
++    depth: 0.05,
++    bevelEnabled: true,
++    bevelThickness: 0.015,
++    bevelSize: 0.02,
++    bevelSegments: 3,
++  });
++  floor.rotateX(-Math.PI / 2);
++  floor.translate(0, -0.17, 0);
++  add('carbon', floor);
++
++  const diffuser = roundedBox(1.4, 0.06, 0.46, 0.02, 3);
++  add('carbon', transformed(diffuser, 0, -0.13, -2.06, 0.16, 0, 0));
++  diffuser.dispose();
++  [-0.62, -0.42, -0.21, 0, 0.21, 0.42, 0.62].forEach((x, i) => {
++    const strake = roundedBox(0.035, 0.17, 0.44, 0.012, 2);
++    add(i === 0 || i === 6 ? 'titanium' : 'carbon', transformed(strake, x, -0.08, -2.1));
++    strake.dispose();
++  });
++
++  const heat = roundedBox(1.14, 0.08, 0.3, 0.02, 3);
++  add('titanium', transformed(heat, 0, 0.34, -2.1));
++  heat.dispose();
++  // segmented LED tail bars
++  [-1, 1].forEach((s) => {
++    for (let k = 0; k < 9; k++) {
++      const seg = roundedBox(0.052, 0.05, 0.04, 0.012, 2);
++      add('tailLight', transformed(seg, s * (0.16 + k * 0.058), 0.255 + k * 0.0045, -2.215, 0, 0, s * -0.07));
++      seg.dispose();
++    }
++    const fang = roundedBox(0.05, 0.2, 0.05, 0.015, 2);
++    add('tailLight', transformed(fang, s * 0.72, 0.14, -2.2));
++    fang.dispose();
++  });
++  const beacon = roundedBox(0.13, 0.07, 0.05, 0.016, 2);
++  add('tailLight', transformed(beacon, 0, 0.29, -2.225));
++  beacon.dispose();
++
++  // =============================================================================================
++  // 9. HOVER PODS + SUSPENSION (springs, wishbones)
++  // =============================================================================================
++  buildHoverPods(add, hull, PHANTOM_POD_SPOTS, boltMats);
++
++  // =============================================================================================
++  // 10. Stamped hardware (all rivets / bolts merged into two draw-free geometries)
++  // =============================================================================================
++  const boltPod = new THREE.CylinderGeometry(0.018, 0.02, 0.024, 6);
++  const rivet = new THREE.CylinderGeometry(0.0085, 0.0095, 0.007, 8);
++  add('titanium', scatterGeo(rivet, rivetMats), 'keep');
++  rivet.dispose();
++  add('titanium', scatterGeo(boltPod, boltMats), 'keep');
++  boltPod.dispose();
++}
++
++type AddFn = (b: HeroBucket, g: THREE.BufferGeometry, uv?: 'box' | 'keep') => void;
++
++/**
++ * Four hover pods with lip bolts, anti-vortex strakes, wishbones and a coil-over damper each.
++ * Shared by the PHANTOM-V and VALKYRIE-X hero models; attach points are sampled from the hull skin.
++ */
++export function buildHoverPods(
++  add: AddFn,
++  hull: Fuselage,
++  spots: [number, number][],
++  boltMats: THREE.Matrix4[],
++  scale = 1
++): void {
++  const podProfile = [
++    new THREE.Vector2(0.0, -0.15),
++    new THREE.Vector2(0.28, -0.15),
++    new THREE.Vector2(0.39, -0.07),
++    new THREE.Vector2(0.45, -0.01),
++    new THREE.Vector2(0.45, 0.05),
++    new THREE.Vector2(0.39, 0.07),
++    new THREE.Vector2(0.41, 0.13),
++    new THREE.Vector2(0.33, 0.18),
++    new THREE.Vector2(0.2, 0.2),
++    new THREE.Vector2(0.0, 0.2),
++  ];
++  const podSpline = new THREE.SplineCurve(podProfile.slice(1, -1)).getPoints(5 * (podProfile.length - 3));
++  const housing = new THREE.LatheGeometry([podProfile[0], ...podSpline, podProfile[podProfile.length - 1]], 72);
++  const stator = new THREE.TorusGeometry(0.34, 0.036, 12, 64);
++  stator.rotateX(Math.PI / 2);
++  const coil = new THREE.TorusGeometry(0.27, 0.036, 14, 64);
++  coil.rotateX(Math.PI / 2);
++  const core = new THREE.CylinderGeometry(0.14, 0.16, 0.05, 32);
++
++  spots.forEach(([px, pz]) => {
++    const py = -0.16;
++    const side = px >= 0 ? 1 : -1;
++    add('titanium', transformed(housing, px, py, pz), 'keep');
++    add('carbon', transformed(stator, px, py - 0.07, pz));
++    add('accentGlow', transformed(coil, px, py - 0.12, pz));
++    add('accentGlow', transformed(core, px, py - 0.125, pz));
++    // lip bolts + anti-vortex strakes
++    for (let k = 0; k < 18; k++) {
++      const a = (k / 18) * Math.PI * 2;
++      const p = V(px + Math.cos(a) * 0.405, py + 0.14, pz + Math.sin(a) * 0.405);
++      boltMats.push(new THREE.Matrix4().compose(p, new THREE.Quaternion(), V(1, 1, 1)));
++    }
++    for (let k = 0; k < 4; k++) {
++      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
++      const f = roundedBox(0.03, 0.085, 0.3, 0.01, 2);
++      add('carbon', transformed(f, px + Math.cos(a) * 0.45, py + 0.03, pz + Math.sin(a) * 0.45, 0, -a, 0));
++      f.dispose();
++    }
++    // wishbones + coil-over damper
++    const phiAttach = side === 1 ? -0.5 : Math.PI + 0.5;
++    const innerX = px - side * 0.2;
++    [-0.17, 0.17].forEach((dz) => {
++      add('titanium', strutGeo(V(innerX, py + 0.09, pz + dz), hullPt(hull, pz + dz * 0.3, phiAttach), 0.03, 10));
++    });
++    const hullLow = hull.point(pz, phiAttach, 0);
++    const damperTop = V(hullLow.x - side * 0.02, hullLow.y + 0.14, pz);
++    const damperBot = V(innerX, py + 0.2, pz);
++    add('carbon', strutGeo(damperBot, damperTop, 0.018, 10));
++    add('titanium', springBetween(damperBot, damperTop, 0.046, 6, 0.0075));
++    const arm = strutGeo(V(innerX, py + 0.02, pz), hullPt(hull, pz, phiAttach), 0.042, 10);
++    add('carbon', arm);
++  });
++  housing.dispose();
++  stator.dispose();
++  coil.dispose();
++  core.dispose();
++}
++
++function hullPt(h: Fuselage, z: number, phi: number): THREE.Vector3 {
++  return h.point(Math.min(Math.max(z, -2.1), 2.0), phi, 0);
++}
+diff --git a/src/game/valkyrieHero.ts b/src/game/valkyrieHero.ts
+new file mode 100644
+index 0000000..17e73a1
+--- /dev/null
++++ b/src/game/valkyrieHero.ts
+@@ -0,0 +1,546 @@
++import * as THREE from 'three';
++import {
++  Fuselage,
++  Wing,
++  mirrorX,
++  transformed,
++  roundedBox,
++  tubeGeo,
++  scatterGeo,
++  strutGeo,
++} from './hypercarGeometry';
++import { buildHoverPods, HeroBucket, HeroSink } from './phantomHero';
++
++export const VALKYRIE_POD_SPOTS: [number, number][] = [
++  [-1.08, 1.25],
++  [1.08, 1.25],
++  [-1.16, -1.35],
++  [1.16, -1.35],
++];
++
++const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
++const UP = new THREE.Vector3(0, 1, 0);
++
++/** Smooth vertical plate described by (z, y) control points; thickness runs along X, centred on x = 0. */
++function plate(points: [number, number][], depth: number, bevel = 0.01): THREE.BufferGeometry {
++  const shape = new THREE.Shape();
++  shape.moveTo(points[0][0], points[0][1]);
++  shape.splineThru(points.slice(1).map(([x, y]) => new THREE.Vector2(x, y)));
++  shape.closePath();
++  const g = new THREE.ExtrudeGeometry(shape, {
++    depth,
++    curveSegments: 28,
++    bevelEnabled: true,
++    bevelThickness: bevel,
++    bevelSize: bevel,
++    bevelSegments: 3,
++  });
++  g.translate(0, 0, -depth / 2);
++  g.rotateY(-Math.PI / 2);
++  g.computeVertexNormals();
++  return g;
++}
++
++/**
++ * VALKYRIE-X flagship GT: pearl-white body, deep-cobalt sidepods and wings, ice-cyan light.
++ * Same colour roles as before; every large surface is a spline-lofted skin.
++ */
++export function buildValkyrieHero(sink: HeroSink): void {
++  const add = (b: HeroBucket, g: THREE.BufferGeometry, uv: 'box' | 'keep' = 'box') => sink.add(b, g, uv);
++  const both = (b: HeroBucket, g: THREE.BufferGeometry, uv: 'box' | 'keep' = 'box') => {
++    add(b, mirrorX(g), uv);
++    add(b, g, uv);
++  };
++
++  const rivetMats: THREE.Matrix4[] = [];
++  const boltMats: THREE.Matrix4[] = [];
++  const _q = new THREE.Quaternion();
++  const stamp = (list: THREE.Matrix4[], p: THREE.Vector3, n: THREE.Vector3, s = 1) => {
++    _q.setFromUnitVectors(UP, n);
++    list.push(new THREE.Matrix4().compose(p, _q, new THREE.Vector3(s, s, s)));
++  };
++
++  // =============================================================================================
++  // 1. MONOCOQUE (pearl white clearcoat)
++  // =============================================================================================
++  const hull = new Fuselage(
++    [
++      { z: -2.4, hw: 0.6, yTop: 0.3, yMid: 0.1, yBot: -0.12, nTop: 2.8, nBot: 3.6 },
++      { z: -1.8, hw: 0.7, yTop: 0.42, yMid: 0.14, yBot: -0.14 },
++      { z: -1.18, hw: 0.72, yTop: 0.46, yMid: 0.15, yBot: -0.15 },
++      { z: -0.3, hw: 0.72, yTop: 0.38, yMid: 0.13, yBot: -0.15 },
++      { z: 0.4, hw: 0.7, yTop: 0.36, yMid: 0.12, yBot: -0.15 },
++      { z: 1.38, hw: 0.48, yTop: 0.27, yMid: 0.08, yBot: -0.14 },
++      { z: 2.15, hw: 0.26, yTop: 0.16, yMid: 0.04, yBot: -0.13 },
++      { z: 2.68, hw: 0.06, yTop: 0.06, yMid: 0.0, yBot: -0.09 },
++    ],
++    { rows: 200, cols: 88 }
++  );
++  add('hull', hull.geometry());
++
++  // shut lines + rivets
++  [-1.95, -1.4, -0.9, 0.55, 1.0, 1.45].forEach((z) => {
++    add('carbon', hull.patch(z - 0.006, z + 0.006, -0.62, 1.0, 0.004, 1, 24), 'keep');
++    add('carbon', hull.patch(z - 0.006, z + 0.006, Math.PI - 1.0, Math.PI + 0.62, 0.004, 1, 24), 'keep');
++    for (let k = 0; k < 14; k++) {
++      const phi = -0.55 + (k / 13) * 1.5;
++      [phi, Math.PI - phi].forEach((ph) => {
++        stamp(rivetMats, hull.point(z + 0.03, ph, 0.002), hull.normal(z + 0.03, ph));
++      });
++    }
++  });
++  [0.62, Math.PI - 0.62].forEach((phi) =>
++    add('carbon', hull.patch(-2.3, 1.9, phi - 0.006, phi + 0.006, 0.004, 90, 1), 'keep')
++  );
++
++  // cobalt GT racing stripes (twin) from the nose to the windscreen and over the rear deck
++  [-1, 1].forEach((s) => {
++    const c = Math.PI / 2 + s * 0.2;
++    add('secondary', hull.patch(1.05, 2.62, c - 0.07, c + 0.07, 0.006, 48, 2), 'keep');
++    add('secondary', hull.patch(-2.36, -1.3, c - 0.07, c + 0.07, 0.006, 32, 2), 'keep');
++  });
++
++  // cyan light blades along the flanks
++  (
++    [
++      [-2.15, -1.6],
++      [-1.5, -0.8],
++      [-0.7, 0.1],
++      [0.25, 0.85],
++      [1.0, 1.6],
++    ] as [number, number][]
++  ).forEach(([z0, z1]) => {
++    [0.2, Math.PI - 0.2].forEach((phi) =>
++      add('accentGlow', hull.patch(z0, z1, phi - 0.045, phi + 0.045, 0.007, 20, 1), 'keep')
++    );
++  });
++
++  // dark cockpit floor under the glass
++  add('cockpitInterior', hull.patch(-1.0, 0.95, Math.PI / 2 - 0.95, Math.PI / 2 + 0.95, 0.004, 40, 14), 'keep');
++
++  // =============================================================================================
++  // 2. FRONT FENDERS + NOSE
++  // =============================================================================================
++  const fender = new Fuselage(
++    [
++      { cx: 0.74, z: 0.95, hw: 0.08, yTop: 0.26, yMid: 0.12, yBot: -0.1, nTop: 2.6, nBot: 3.2 },
++      { cx: 0.74, z: 1.35, hw: 0.22, yTop: 0.27, yMid: 0.1, yBot: -0.11 },
++      { cx: 0.74, z: 2.15, hw: 0.18, yTop: 0.15, yMid: 0.05, yBot: -0.11 },
++      { cx: 0.7, z: 2.52, hw: 0.05, yTop: 0.05, yMid: 0.01, yBot: -0.09 },
++    ],
++    { rows: 110, cols: 52 }
++  );
++  both('hull', fender.geometry());
++
++  [1, -1].forEach((s) => {
++    const sx = (v: THREE.Vector3) => (s === 1 ? v : V(-v.x, v.y, v.z));
++    const sn = sx;
++    // fender gill slats
++    for (let k = 0; k < 4; k++) {
++      const z = 1.2 + k * 0.14;
++      const p = sx(fender.point(z, Math.PI / 2, 0.005));
++      const slat = roundedBox(0.2, 0.014, 0.045, 0.006, 2);
++      add('titanium', transformed(slat, p.x, p.y, p.z, -0.1, 0, 0));
++      slat.dispose();
++    }
++    // nose radiator duct (carbon recess with cyan edge)
++    const duct = roundedBox(0.3, 0.1, 0.34, 0.03, 3);
++    add('carbon', transformed(duct, s * 0.5, 0.03, 2.3));
++    duct.dispose();
++    // projector headlamps + DRL blade
++    const hous = new THREE.CylinderGeometry(0.06, 0.072, 0.07, 28);
++    hous.rotateX(Math.PI / 2 - 0.15);
++    add('titanium', transformed(hous, s * 0.66, 0.1, 2.08, 0, s * -0.3, 0));
++    hous.dispose();
++    const lens = new THREE.SphereGeometry(0.046, 20, 12);
++    add('headlight', transformed(lens, s * 0.675, 0.105, 2.115, 0, 0, 0, 1, 1, 0.55));
++    lens.dispose();
++    const drl = roundedBox(0.36, 0.034, 0.06, 0.012, 2);
++    add('headlight', transformed(drl, s * 0.62, 0.16, 2.02, 0.16, s * -0.32, s * -0.1));
++    drl.dispose();
++    // bolts on the fender top
++    for (let k = 0; k < 5; k++) {
++      const z = 1.15 + k * 0.2;
++      stamp(boltMats, sx(fender.point(z, 0.6, 0.002)), sn(fender.normal(z, 0.6)), 1.2);
++    }
++  });
++  const bridge = roundedBox(0.46, 0.03, 0.06, 0.012, 2);
++  add('accentGlow', transformed(bridge, 0, 0.04, 2.62));
++  bridge.dispose();
++  const hoodNaca = roundedBox(0.4, 0.03, 0.42, 0.012, 2);
++  add('carbon', transformed(hoodNaca, 0, 0.22, 1.56, 0.14, 0, 0));
++  hoodNaca.dispose();
++
++  // splitter + canards
++  const splitter = new Wing(
++    [
++      { x: 0.0, y: -0.175, zLead: 2.74, zTrail: 1.48, thick: 0.05 },
++      { x: 0.62, y: -0.165, zLead: 2.62, zTrail: 1.54, thick: 0.045 },
++      { x: 0.96, y: -0.13, zLead: 2.4, zTrail: 1.62, thick: 0.04 },
++    ],
++    { spanRows: 14, chordPts: 22, rootCap: false }
++  );
++  both('carbon', splitter.geometry());
++  const canardLow = new Wing(
++    [
++      { x: 0.74, y: -0.02, zLead: 2.0, zTrail: 1.24, thick: 0.075 },
++      { x: 1.1, y: 0.01, zLead: 1.84, zTrail: 1.18, thick: 0.058 },
++      { x: 1.42, y: 0.04, zLead: 1.66, zTrail: 1.12, thick: 0.044 },
++    ],
++    { spanRows: 12, chordPts: 22 }
++  );
++  both('secondary', canardLow.geometry());
++  const canardHigh = new Wing(
++    [
++      { x: 0.8, y: 0.09, zLead: 1.72, zTrail: 1.28, thick: 0.046 },
++      { x: 1.38, y: 0.13, zLead: 1.54, zTrail: 1.16, thick: 0.036 },
++    ],
++    { spanRows: 10, chordPts: 18 }
++  );
++  both('carbon', canardHigh.geometry());
++  const canardRail: [number, number, number][] = [];
++  for (let i = 0; i <= 8; i++) {
++    const p = canardLow.point((i / 8) * 2, 0.0, 0);
++    canardRail.push([p.x, p.y, p.z + 0.016]);
++  }
++  both('accentGlow', tubeGeo(canardRail, 0.015, 40, 6));
++  const canEnd = plate(
++    [
++      [1.06, -0.04],
++      [1.68, -0.02],
++      [1.58, 0.2],
++      [1.1, 0.18],
++    ],
++    0.042,
++    0.012
++  );
++  both('carbon', transformed(canEnd, 1.44, 0, 0));
++  canEnd.dispose();
++
++  // =============================================================================================
++  // 3. SIDEPODS (deep cobalt) + INTAKES
++  // =============================================================================================
++  const sidepod = new Fuselage(
++    [
++      { cx: 0.9, z: -1.9, hw: 0.1, yTop: 0.24, yMid: 0.1, yBot: -0.08, nTop: 2.5, nBot: 3 },
++      { cx: 0.9, z: -0.55, hw: 0.2, yTop: 0.27, yMid: 0.1, yBot: -0.08 },
++      { cx: 0.9, z: 0.78, hw: 0.2, yTop: 0.25, yMid: 0.1, yBot: -0.08 },
++      { cx: 0.9, z: 1.15, hw: 0.14, yTop: 0.18, yMid: 0.07, yBot: -0.07 },
++    ],
++    { rows: 120, cols: 52 }
++  );
++  both('secondary', sidepod.geometry());
++
++  [1, -1].forEach((s) => {
++    const cx = s * 0.9;
++    // oval intake: titanium lip, carbon throat, three vertical vanes
++    const lip = new THREE.TorusGeometry(0.108, 0.02, 12, 40);
++    lip.scale(1, 0.95, 1);
++    add('titanium', transformed(lip, cx, 0.1, 1.165));
++    lip.dispose();
++    const throat = new THREE.CircleGeometry(0.1, 40);
++    throat.scale(1, 0.95, 1);
++    add('carbon', transformed(throat, cx, 0.1, 1.168));
++    throat.dispose();
++    [-0.05, 0, 0.05].forEach((dx) => {
++      const vane = roundedBox(0.012, 0.17, 0.05, 0.005, 1);
++      add('titanium', transformed(vane, cx + dx, 0.1, 1.185));
++      vane.dispose();
++    });
++    // bargeboard + exhaust gill + skirt light rail
++    const barge = roundedBox(0.04, 0.22, 0.72, 0.016, 3);
++    add('carbon', transformed(barge, s * 1.12, 0.01, 0.56, 0, s * 0.08, 0));
++    barge.dispose();
++    for (let k = 0; k < 5; k++) {
++      const g = roundedBox(0.05, 0.024, 0.05, 0.008, 1);
++      add('accentGlow', transformed(g, s * 1.1, 0.1 + k * 0.001, -0.5 - k * 0.1));
++      g.dispose();
++    }
++    const skirt: [number, number, number][] = [];
++    for (let i = 0; i <= 10; i++) {
++      const z = 0.86 - (i / 10) * 2.3;
++      skirt.push([s * 1.09, -0.065, z]);
++    }
++    add('accentGlow', tubeGeo(skirt, 0.018, 50, 6));
++    // sidepod roof bolts
++    for (let k = 0; k < 7; k++) {
++      const z = -1.5 + k * 0.38;
++      stamp(boltMats, V(cx, 0.255, z), UP, 1.2);
++    }
++  });
++
++  // =============================================================================================
++  // 4. CANOPY + ROLL CAGE + ROOF SNORKEL
++  // =============================================================================================
++  const canopy = new Fuselage(
++    [
++      { z: -1.14, hw: 0.28, yTop: 0.56, yMid: 0.4, yBot: 0.34, nTop: 2.4, nBot: 6 },
++      { z: -0.45, hw: 0.43, yTop: 0.71, yMid: 0.47, yBot: 0.34 },
++      { z: 0.38, hw: 0.4, yTop: 0.66, yMid: 0.44, yBot: 0.34 },
++      { z: 1.06, hw: 0.2, yTop: 0.42, yMid: 0.36, yBot: 0.34 },
++    ],
++    { rows: 110, cols: 56 }
++  );
++  add('canopy', canopy.geometry());
++  const spine: [number, number, number][] = [];
++  for (let i = 0; i <= 12; i++) {
++    const p = canopy.point(-1.1 + (i / 12) * 2.1, Math.PI / 2, 0.008);
++    spine.push([p.x, p.y, p.z]);
++  }
++  add('titanium', tubeGeo(spine, 0.022, 60, 10));
++  [0.5, Math.PI - 0.5].forEach((phi) => {
++    const rail: [number, number, number][] = [];
++    for (let i = 0; i <= 12; i++) {
++      const p = canopy.point(-1.05 + (i / 12) * 2.0, phi, 0.006);
++      rail.push([p.x, p.y, p.z]);
++    }
++    add('titanium', tubeGeo(rail, 0.018, 60, 8));
++  });
++  [-0.5, 0.3].forEach((z) => {
++    const rib: [number, number, number][] = [];
++    for (let i = 0; i <= 10; i++) {
++      const p = canopy.point(z, 0.2 + (i / 10) * (Math.PI - 0.4), 0.006);
++      rib.push([p.x, p.y, p.z]);
++    }
++    add('titanium', tubeGeo(rib, 0.014, 40, 8));
++  });
++  const hoop: [number, number, number][] = [];
++  for (let i = 0; i <= 14; i++) {
++    const a = (i / 14) * Math.PI;
++    hoop.push([Math.cos(a) * 0.34, 0.36 + Math.sin(a) * 0.4, -1.16]);
++  }
++  add('titanium', tubeGeo(hoop, 0.026, 56, 10));
++
++  // roof snorkel (cobalt) with a carbon mouth
++  const snorkel = new Fuselage(
++    [
++      { z: -1.45, hw: 0.09, yTop: 0.55, yMid: 0.5, yBot: 0.42, nTop: 2.4, nBot: 4 },
++      { z: -0.95, hw: 0.14, yTop: 0.76, yMid: 0.6, yBot: 0.42 },
++      { z: -0.45, hw: 0.13, yTop: 0.82, yMid: 0.66, yBot: 0.48 },
++      { z: -0.22, hw: 0.12, yTop: 0.8, yMid: 0.66, yBot: 0.52 },
++    ],
++    { rows: 70, cols: 40 }
++  );
++  add('secondary', snorkel.geometry());
++  const snorkelMouth = roundedBox(0.2, 0.15, 0.04, 0.02, 2);
++  add('carbon', transformed(snorkelMouth, 0, 0.66, -0.21));
++  snorkelMouth.dispose();
++  const snorkelLip = new THREE.TorusGeometry(0.1, 0.014, 10, 32);
++  snorkelLip.scale(1.1, 1.45, 1);
++  add('titanium', transformed(snorkelLip, 0, 0.66, -0.2));
++  snorkelLip.dispose();
++
++  // =============================================================================================
++  // 5. DORSAL FIN + ENGINE COVER + EXHAUST HEADERS
++  // =============================================================================================
++  const fin = new Wing(
++    [
++      { x: 0.0, y: 0, zLead: -0.85, zTrail: -2.2, thick: 0.06 },
++      { x: 0.12, y: 0, zLead: -1.4, zTrail: -2.22, thick: 0.045 },
++      { x: 0.24, y: 0, zLead: -1.94, zTrail: -2.24, thick: 0.03 },
++    ],
++    { spanRows: 12, chordPts: 22 }
++  );
++  const finGeo = fin.geometry();
++  add('secondary', transformed(finGeo, 0, 0.4, 0, 0, 0, Math.PI / 2));
++  finGeo.dispose();
++  const spineLight: [number, number, number][] = [];
++  for (let i = 0; i <= 8; i++) {
++    const a = fin.point((i / 8) * 2, 0.6, 0);
++    spineLight.push([0, 0.4 + a.x, a.z]);
++  }
++  add('accentGlow', tubeGeo(spineLight, 0.014, 40, 6));
++  const bay = roundedBox(0.66, 0.04, 0.78, 0.016, 3);
++  add('carbon', transformed(bay, 0, 0.38, -1.62, 0.14, 0, 0));
++  bay.dispose();
++  for (let k = 0; k < 6; k++) {
++    const z = -1.34 - k * 0.12;
++    const slat = roundedBox(0.56, 0.022, 0.055, 0.008, 2);
++    add('titanium', transformed(slat, 0, 0.455 - k * 0.012, z, 0.24, 0, 0));
++    slat.dispose();
++  }
++  [1, -1].forEach((s) => {
++    const pipe: [number, number, number][] = [
++      [s * 0.2, 0.42, -1.35],
++      [s * 0.32, 0.36, -1.7],
++      [s * 0.4, 0.24, -2.05],
++      [s * 0.44, 0.14, -2.34],
++    ];
++    add('titanium', tubeGeo(pipe, 0.05, 60, 16));
++    // heat-wrap bands
++    const curve = new THREE.CatmullRomCurve3(pipe.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
++    for (let k = 0; k < 7; k++) {
++      const t = 0.12 + k * 0.12;
++      const p = curve.getPoint(t);
++      const tan = curve.getTangent(t);
++      const ring = new THREE.TorusGeometry(0.056, 0.011, 8, 20);
++      ring.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), tan));
++      add('carbon', transformed(ring, p.x, p.y, p.z));
++      ring.dispose();
++    }
++  });
++
++  // =============================================================================================
++  // 6. TRIPLE-ELEMENT REAR WING ON SWAN-NECK PYLONS (the animated DRS flap is added by the caller)
++  // =============================================================================================
++  const beam = new Wing(
++    [
++      { x: 0.0, y: 0.41, zLead: -1.92, zTrail: -2.22, thick: 0.062 },
++      { x: 0.45, y: 0.43, zLead: -1.94, zTrail: -2.24, thick: 0.058 },
++      { x: 0.94, y: 0.45, zLead: -1.96, zTrail: -2.26, thick: 0.05 },
++    ],
++    { spanRows: 14, chordPts: 22, rootCap: false }
++  );
++  both('carbon', beam.geometry());
++  const main = new Wing(
++    [
++      { x: 0.0, y: 0.81, zLead: -1.8, zTrail: -2.22, thick: 0.092, camber: 0.012 },
++      { x: 0.62, y: 0.83, zLead: -1.83, zTrail: -2.23, thick: 0.086, camber: 0.012 },
++      { x: 1.21, y: 0.85, zLead: -1.88, zTrail: -2.26, thick: 0.072, camber: 0.01 },
++    ],
++    { spanRows: 16, chordPts: 30, rootCap: false }
++  );
++  both('carbon', main.geometry());
++  const cascade = new Wing(
++    [
++      { x: 0.0, y: 0.91, zLead: -1.92, zTrail: -2.16, thick: 0.05 },
++      { x: 0.6, y: 0.93, zLead: -1.94, zTrail: -2.18, thick: 0.048 },
++      { x: 1.2, y: 0.95, zLead: -1.98, zTrail: -2.22, thick: 0.044 },
++    ],
++    { spanRows: 14, chordPts: 26, rootCap: false }
++  );
++  both('secondary', cascade.geometry());
++  // main-plane wing ribs + slot-gap brackets + trailing light
++  [0.3, 0.6, 0.9, 1.2, 1.5, 1.8].forEach((u) => {
++    const pts: [number, number, number][] = [];
++    for (let i = 0; i <= 8; i++) {
++      const p = main.point(u, 0.1 + (i / 8) * 0.65, 1, 0.003);
++      pts.push([p.x, p.y, p.z]);
++    }
++    both('titanium', tubeGeo(pts, 0.006, 16, 5));
++  });
++  [0.34, 0.86].forEach((bx) => {
++    both('titanium', strutGeo(V(bx, 0.84, -2.06), V(bx, 0.93, -2.08), 0.016, 10));
++  });
++  const trim: [number, number, number][] = [];
++  for (let i = 0; i <= 8; i++) {
++    const p = main.point((i / 8) * 2, 0.985, 0);
++    trim.push([p.x, p.y, p.z - 0.01]);
++  }
++  both('accentGlow', tubeGeo(trim, 0.013, 40, 6));
++  const drsPod = roundedBox(0.16, 0.09, 0.26, 0.03, 3);
++  add('titanium', transformed(drsPod, 0, 0.91, -2.16));
++  drsPod.dispose();
++  const drsGlow = roundedBox(0.1, 0.034, 0.05, 0.012, 2);
++  add('accentGlow', transformed(drsGlow, 0, 0.91, -2.31));
++  drsGlow.dispose();
++
++  // endplates + swan-neck pylons
++  const endA = plate(
++    [
++      [-2.48, 0.54],
++      [-1.76, 0.6],
++      [-1.88, 1.09],
++      [-2.52, 1.04],
++    ],
++    0.048,
++    0.014
++  );
++  const endB = plate(
++    [
++      [-2.44, 0.72],
++      [-1.9, 0.76],
++      [-1.98, 1.05],
++      [-2.48, 1.02],
++    ],
++    0.028,
++    0.008
++  );
++  both('secondary', transformed(endA, 1.24, 0, 0));
++  both('carbon', transformed(endB, 1.28, 0, 0));
++  endA.dispose();
++  endB.dispose();
++  [1, -1].forEach((s) => {
++    const glow = roundedBox(0.026, 0.036, 0.44, 0.01, 2);
++    add('accentGlow', transformed(glow, s * 1.3, 0.9, -2.2, 0.08, 0, 0));
++    glow.dispose();
++    const swan: [number, number, number][] = [
++      [s * 0.56, 0.3, -1.65],
++      [s * 0.6, 0.55, -1.76],
++      [s * 0.62, 0.76, -1.86],
++      [s * 0.62, 0.92, -2.0],
++      [s * 0.62, 0.87, -2.08],
++    ];
++    add('secondary', tubeGeo(swan, 0.04, 70, 16));
++    const clevis = roundedBox(0.11, 0.08, 0.34, 0.02, 3);
++    add('titanium', transformed(clevis, s * 0.62, 0.88, -2.02));
++    clevis.dispose();
++  });
++
++  // =============================================================================================
++  // 7. UNDERBODY, DIFFUSER, TAIL
++  // =============================================================================================
++  const floorShape = new THREE.Shape();
++  const fp: [number, number][] = [
++    [0, 2.62],
++    [0.5, 2.1],
++    [0.9, 1.3],
++    [0.98, 0.2],
++    [0.96, -1.0],
++    [0.9, -1.9],
++    [0.72, -2.3],
++    [-0.72, -2.3],
++    [-0.9, -1.9],
++    [-0.96, -1.0],
++    [-0.98, 0.2],
++    [-0.9, 1.3],
++    [-0.5, 2.1],
++  ];
++  fp.forEach(([x, z], i) => (i === 0 ? floorShape.moveTo(x, -z) : floorShape.lineTo(x, -z)));
++  floorShape.closePath();
++  const floor = new THREE.ExtrudeGeometry(floorShape, {
++    depth: 0.05,
++    bevelEnabled: true,
++    bevelThickness: 0.015,
++    bevelSize: 0.02,
++    bevelSegments: 3,
++  });
++  floor.rotateX(-Math.PI / 2);
++  floor.translate(0, -0.18, 0);
++  add('carbon', floor);
++
++  const diff = roundedBox(1.6, 0.06, 0.48, 0.02, 3);
++  add('carbon', transformed(diff, 0, -0.125, -2.28, 0.16, 0, 0));
++  diff.dispose();
++  [-0.72, -0.48, -0.24, 0, 0.24, 0.48, 0.72].forEach((x, i) => {
++    const st = roundedBox(0.035, 0.18, 0.44, 0.012, 2);
++    add(i === 0 || i === 6 ? 'titanium' : 'carbon', transformed(st, x, -0.09, -2.31));
++    st.dispose();
++  });
++  // segmented tail light bar + rain light + bezels
++  for (let k = 0; k < 18; k++) {
++    const seg = roundedBox(0.075, 0.058, 0.05, 0.016, 2);
++    add('tailLight', transformed(seg, -0.78 + k * 0.0917, 0.2, -2.455));
++    seg.dispose();
++  }
++  const rain = roundedBox(0.12, 0.11, 0.06, 0.02, 2);
++  add('tailLight', transformed(rain, 0, 0.02, -2.47));
++  rain.dispose();
++  [-0.62, 0.62].forEach((tx) => {
++    const bez = new THREE.TorusGeometry(0.155, 0.026, 12, 36);
++    add('titanium', transformed(bez, tx, 0.2, -2.46));
++    bez.dispose();
++  });
++
++  // =============================================================================================
++  // 8. HOVER PODS + STAMPED HARDWARE
++  // =============================================================================================
++  buildHoverPods(add, hull, VALKYRIE_POD_SPOTS, boltMats);
++
++  const boltT = new THREE.CylinderGeometry(0.018, 0.02, 0.024, 6);
++  add('titanium', scatterGeo(boltT, boltMats), 'keep');
++  boltT.dispose();
++  const rivet = new THREE.CylinderGeometry(0.0085, 0.0095, 0.007, 8);
++  add('titanium', scatterGeo(rivet, rivetMats), 'keep');
++  rivet.dispose();
++}

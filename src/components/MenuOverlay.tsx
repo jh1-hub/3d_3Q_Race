@@ -122,6 +122,65 @@ export function MenuOverlay({
       Boolean(ghostSummary && top1Entry) &&
       Math.abs((ghostSummary?.totalTimeMs ?? 0) - (top1Entry?.totalTimeMs ?? 0)) < 10;
 
+    const hasMistakes = telemetry.missedQuestions.length > 0;
+    const wrongAnswerReviewSection = hasMistakes ? (
+      <div className="mt-3.5 rounded-xl border border-red-400/35 bg-[#12070b]/85 p-3">
+        <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-red-200">
+          <span>間違い復習リスト ({telemetry.missedQuestions.length}問)</span>
+          <span className="text-slate-400">
+            {telemetry.missedQuestions.some((m) => Boolean(collection[m.termId]))
+              ? '取得済み用語はタップで図鑑へ · HARDで優先出題'
+              : 'HARDで優先出題'}
+          </span>
+        </div>
+        <div className="max-h-44 space-y-2 overflow-y-auto pr-1">
+          {telemetry.missedQuestions.map((miss, idx) => {
+            const isOwned = Boolean(collection[miss.termId]);
+            const content = (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                  <span className="font-display font-bold text-amber-300">
+                    正解: {miss.termName}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-red-300">
+                      選択: {miss.chosenTermName}
+                    </span>
+                    {isOwned && (
+                      <span className="text-[10px] font-semibold text-cyan-300">
+                        図鑑 →
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                  {miss.explanation}
+                </p>
+              </>
+            );
+
+            return isOwned ? (
+              <button
+                key={`${miss.termId}-${idx}`}
+                type="button"
+                onClick={() => onOpenCollectionTerm(miss.termId)}
+                className="w-full rounded-lg border border-white/10 bg-slate-950/75 p-2.5 text-left text-xs transition-colors hover:border-amber-400/50 hover:bg-slate-900 cursor-pointer"
+              >
+                {content}
+              </button>
+            ) : (
+              <div
+                key={`${miss.termId}-${idx}`}
+                className="w-full rounded-lg border border-white/10 bg-slate-950/75 p-2.5 text-left text-xs"
+              >
+                {content}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
     return (
       <div className="pointer-events-auto fixed inset-0 z-20 flex items-start sm:items-center justify-center bg-[#05070e]/78 p-3 sm:p-4 overflow-y-auto">
         <div className="w-full max-w-2xl rounded-2xl border border-white/15 bg-[#070b14]/96 p-4 sm:p-6 shadow-2xl my-auto">
@@ -196,6 +255,8 @@ export function MenuOverlay({
               )}
             </div>
           </div>
+
+          {hasMistakes && wrongAnswerReviewSection}
 
           <div className="mt-4 grid grid-cols-3 gap-2.5 sm:gap-3">
             <div
@@ -579,70 +640,12 @@ export function MenuOverlay({
             </div>
           )}
 
-          {/* Post-Race Wrong-Answer Review List */}
-          {telemetry.missedQuestions.length > 0 ? (
-            <div className="mt-3.5 rounded-xl border border-red-400/25 bg-[#12070b]/80 p-3">
-              <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-red-200">
-                <span>間違い復習リスト ({telemetry.missedQuestions.length}問)</span>
-                <span className="text-slate-400">
-                  {telemetry.missedQuestions.some((m) => Boolean(collection[m.termId]))
-                    ? '取得済み用語はタップで図鑑へ · HARDで優先出題'
-                    : 'HARDで優先出題'}
-                </span>
-              </div>
-              <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
-                {telemetry.missedQuestions.map((miss, idx) => {
-                  const isOwned = Boolean(collection[miss.termId]);
-                  const content = (
-                    <>
-                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                        <span className="font-display font-bold text-amber-300">
-                          正解: {miss.termName}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] text-red-300">
-                            選択: {miss.chosenTermName}
-                          </span>
-                          {isOwned && (
-                            <span className="text-[10px] font-semibold text-cyan-300">
-                              図鑑 →
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                        {miss.explanation}
-                      </p>
-                    </>
-                  );
-
-                  return isOwned ? (
-                    <button
-                      key={`${miss.termId}-${idx}`}
-                      type="button"
-                      onClick={() => onOpenCollectionTerm(miss.termId)}
-                      className="w-full rounded-lg border border-white/10 bg-slate-950/75 p-2.5 text-left text-xs transition-colors hover:border-amber-400/50 hover:bg-slate-900 cursor-pointer"
-                    >
-                      {content}
-                    </button>
-                  ) : (
-                    <div
-                      key={`${miss.termId}-${idx}`}
-                      className="w-full rounded-lg border border-white/10 bg-slate-950/75 p-2.5 text-left text-xs"
-                    >
-                      {content}
-                    </div>
-                  );
-                })}
-              </div>
+          {/* No-Mistake Celebration Banner (remains at bottom when mistake-free) */}
+          {!hasMistakes && telemetry.quizAttempts > 0 && (
+            <div className="mt-3.5 flex items-center justify-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>ミスなし！出題された全問に正解しました</span>
             </div>
-          ) : (
-            telemetry.quizAttempts > 0 && (
-              <div className="mt-3.5 flex items-center justify-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>ミスなし！出題された全問に正解しました</span>
-              </div>
-            )
           )}
 
           <div className="mt-4 sm:mt-5 flex flex-wrap items-center gap-2.5 sm:gap-3">

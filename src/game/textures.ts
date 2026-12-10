@@ -13,9 +13,15 @@ export interface ProceduralTextures {
   gatePadTexture: THREE.CanvasTexture;
   approachRunwayTexture: THREE.CanvasTexture;
   buildingEmissive: THREE.CanvasTexture;
+  buildingFacadeAlbedo: THREE.CanvasTexture;
+  buildingFacadeBump: THREE.CanvasTexture;
+  buildingFacadeRoughness: THREE.CanvasTexture;
   groundGridTexture: THREE.CanvasTexture;
   oceanSurfaceTexture: THREE.CanvasTexture;
+  oceanBumpTexture: THREE.CanvasTexture;
   lunarSurfaceTexture: THREE.CanvasTexture;
+  lunarBumpTexture: THREE.CanvasTexture;
+  earthSurfaceTexture: THREE.CanvasTexture;
   skyCloudsTexture: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   particleGlow: THREE.CanvasTexture;
@@ -338,99 +344,293 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const approachRunwayTexture = register(new THREE.CanvasTexture(arCanvas), true, 1, 3);
 
-  // 6. Building Emissive Window Grid
-  const bCanvas = document.createElement('canvas');
-  bCanvas.width = 256;
-  bCanvas.height = 512;
-  const bCtx = bCanvas.getContext('2d')!;
-  bCtx.fillStyle = '#03050a';
-  bCtx.fillRect(0, 0, 256, 512);
-  for (let y = 12; y < 500; y += 20) {
-    const litRow = ((y * 7) % 5) !== 0;
-    if (!litRow) continue;
-    for (let x = 10; x < 246; x += 22) {
-      const hash = (x * 31 + y * 17) % 11;
-      if (hash < 4) {
-        bCtx.fillStyle = hash === 0 ? '#f59e0b' : '#0ea5e9';
-        bCtx.fillRect(x, y, 14, 8);
-      } else if (hash < 6) {
-        bCtx.fillStyle = '#1e3a5f';
-        bCtx.fillRect(x, y, 14, 8);
+  // 6. Architectural Curtain-Wall Facade Albedo, Bump, Roughness & Emissive (512x1024)
+  const bEmitCanvas = document.createElement('canvas');
+  bEmitCanvas.width = 512;
+  bEmitCanvas.height = 1024;
+  const bEmit = bEmitCanvas.getContext('2d')!;
+
+  const bAlbCanvas = document.createElement('canvas');
+  bAlbCanvas.width = 512;
+  bAlbCanvas.height = 1024;
+  const bAlb = bAlbCanvas.getContext('2d')!;
+
+  const bBumpCanvas = document.createElement('canvas');
+  bBumpCanvas.width = 512;
+  bBumpCanvas.height = 1024;
+  const bBump = bBumpCanvas.getContext('2d')!;
+
+  const bRoughCanvas = document.createElement('canvas');
+  bRoughCanvas.width = 512;
+  bRoughCanvas.height = 1024;
+  const bRough = bRoughCanvas.getContext('2d')!;
+
+  bEmit.fillStyle = '#020408';
+  bEmit.fillRect(0, 0, 512, 1024);
+  bAlb.fillStyle = '#141d2e';
+  bAlb.fillRect(0, 0, 512, 1024);
+  bBump.fillStyle = '#c8c8c8'; // Raised structural columns & spandrels
+  bBump.fillRect(0, 0, 512, 1024);
+  bRough.fillStyle = '#a8a8a8'; // Matte aluminum/concrete frame
+  bRough.fillRect(0, 0, 512, 1024);
+
+  const floorHeight = 24;
+  const bayWidth = 32;
+  for (let row = 0; row < 42; row++) {
+    const y = row * floorHeight + 12;
+    const isMechanicalFloor = row % 11 === 0;
+    const isSkyLobby = row === 20 || row === 36;
+
+    // Horizontal spandrel beam shadow & highlight
+    bAlb.fillStyle = isMechanicalFloor ? '#0e1624' : '#1b263b';
+    bAlb.fillRect(0, y - 4, 512, 6);
+    bBump.fillStyle = '#e0e0e0';
+    bBump.fillRect(0, y - 3, 512, 3);
+
+    if (isMechanicalFloor) {
+      // Louvered mechanical equipment band
+      for (let lx = 8; lx < 504; lx += 8) {
+        bAlb.fillStyle = '#0b111c';
+        bAlb.fillRect(lx, y + 3, 4, floorHeight - 9);
+        bBump.fillStyle = '#606060';
+        bBump.fillRect(lx, y + 3, 4, floorHeight - 9);
+      }
+      // Subtle cyan aviation/service strip on mechanical levels
+      bEmit.fillStyle = row === 22 ? '#0891b2' : '#0c4a6e';
+      bEmit.fillRect(12, y + 8, 488, 3);
+      continue;
+    }
+
+    const rowLitBias = ((row * 13) % 7) / 7;
+    for (let col = 0; col < 16; col++) {
+      const x = col * bayWidth;
+      const hash = (col * 37 + row * 19 + col * row * 3) % 23;
+      const paneX = x + 4;
+      const paneY = y + 3;
+      const paneW = bayWidth - 8;
+      const paneH = floorHeight - 8;
+
+      // Glossy curtain-wall glass pane
+      bAlb.fillStyle = isSkyLobby ? '#263a59' : hash < 6 ? '#1f3352' : '#132038';
+      bAlb.fillRect(paneX, paneY, paneW, paneH);
+      bBump.fillStyle = '#585858'; // Recessed glass
+      bBump.fillRect(paneX, paneY, paneW, paneH);
+      bRough.fillStyle = '#242424'; // Smooth specular glass reflection
+      bRough.fillRect(paneX, paneY, paneW, paneH);
+
+      // Vertical inner window mullion
+      bAlb.fillStyle = '#1a2538';
+      bAlb.fillRect(paneX + Math.floor(paneW / 2) - 1, paneY, 2, paneH);
+      bBump.fillStyle = '#a0a0a0';
+      bBump.fillRect(paneX + Math.floor(paneW / 2) - 1, paneY, 2, paneH);
+
+      // Architectural interior lighting (office clusters, warm residential, cool tech)
+      if (isSkyLobby) {
+        bEmit.fillStyle = col % 2 === 0 ? '#7dd3fc' : '#bae6fd';
+        bEmit.fillRect(paneX + 1, paneY + 2, paneW - 2, paneH - 4);
+      } else if (hash < 4 || (rowLitBias > 0.65 && hash < 9)) {
+        bEmit.fillStyle = hash === 0 ? '#fbbf24' : hash === 1 ? '#fde68a' : '#38bdf8';
+        bEmit.fillRect(paneX + 1, paneY + 2, paneW - 2, paneH - 4);
+        // Subtle ceiling light gradient inside lit office
+        bEmit.fillStyle = 'rgba(255, 255, 255, 0.25)';
+        bEmit.fillRect(paneX + 1, paneY + 2, paneW - 2, 4);
+      } else if (hash < 12) {
+        bEmit.fillStyle = '#0f2744';
+        bEmit.fillRect(paneX + 1, paneY + 2, paneW - 2, paneH - 4);
       }
     }
   }
-  const buildingEmissive = register(new THREE.CanvasTexture(bCanvas), true, 1, 2);
+  // Major vertical steel pilasters every 4 bays
+  for (let px = 0; px < 512; px += 128) {
+    bAlb.fillStyle = '#24324a';
+    bAlb.fillRect(px, 0, 6, 1024);
+    bBump.fillStyle = '#f2f2f2';
+    bBump.fillRect(px, 0, 6, 1024);
+    bRough.fillStyle = '#686868';
+    bRough.fillRect(px, 0, 6, 1024);
+  }
 
-  // 7. Horizon Grid Basin Texture (Orbital)
+  const buildingEmissive = register(new THREE.CanvasTexture(bEmitCanvas), true, 1, 3);
+  const buildingFacadeAlbedo = register(new THREE.CanvasTexture(bAlbCanvas), true, 1, 3);
+  const buildingFacadeBump = register(new THREE.CanvasTexture(bBumpCanvas), false, 1, 3);
+  const buildingFacadeRoughness = register(new THREE.CanvasTexture(bRoughCanvas), false, 1, 3);
+
+  // 7. Nocturnal Cyber-Metropolis Urban Street Grid Basin (Orbital 1024x1024)
   const gCanvas = document.createElement('canvas');
-  gCanvas.width = 512;
-  gCanvas.height = 512;
+  gCanvas.width = 1024;
+  gCanvas.height = 1024;
   const gCtx = gCanvas.getContext('2d')!;
-  gCtx.fillStyle = '#05070e';
-  gCtx.fillRect(0, 0, 512, 512);
-  gCtx.strokeStyle = '#0f213d';
-  gCtx.lineWidth = 2;
-  for (let i = 0; i <= 512; i += 64) {
+  gCtx.fillStyle = '#040711';
+  gCtx.fillRect(0, 0, 1024, 1024);
+
+  // City blocks with subtle asphalt/concrete variation
+  for (let by = 0; by < 8; by++) {
+    for (let bx = 0; bx < 8; bx++) {
+      const px = bx * 128;
+      const py = by * 128;
+      const tone = (bx * 7 + by * 13) % 4;
+      gCtx.fillStyle = tone === 0 ? '#070d1c' : tone === 1 ? '#091124' : '#060b18';
+      gCtx.fillRect(px + 14, py + 14, 100, 100);
+      gCtx.strokeStyle = '#102442';
+      gCtx.lineWidth = 2;
+      gCtx.strokeRect(px + 14, py + 14, 100, 100);
+      // Courtyard / plaza markings
+      gCtx.fillStyle = '#0c1830';
+      gCtx.fillRect(px + 30, py + 30, 68, 68);
+    }
+  }
+  // Arterial avenues & glowing lane dividers
+  for (let i = 0; i <= 1024; i += 128) {
+    const isMainAvenue = i % 256 === 0;
+    const roadW = isMainAvenue ? 24 : 14;
+    gCtx.fillStyle = '#050812';
+    gCtx.fillRect(i - roadW / 2, 0, roadW, 1024);
+    gCtx.fillRect(0, i - roadW / 2, 1024, roadW);
+
+    gCtx.strokeStyle = isMainAvenue ? 'rgba(56, 189, 248, 0.42)' : 'rgba(14, 116, 144, 0.25)';
+    gCtx.lineWidth = isMainAvenue ? 2 : 1;
+    gCtx.setLineDash([12, 10]);
     gCtx.beginPath();
     gCtx.moveTo(i, 0);
-    gCtx.lineTo(i, 512);
-    gCtx.stroke();
-    gCtx.beginPath();
+    gCtx.lineTo(i, 1024);
     gCtx.moveTo(0, i);
-    gCtx.lineTo(512, i);
+    gCtx.lineTo(1024, i);
     gCtx.stroke();
+    gCtx.setLineDash([]);
   }
-  gCtx.strokeStyle = '#164e63';
-  gCtx.lineWidth = 3;
-  gCtx.strokeRect(0, 0, 512, 512);
-  const groundGridTexture = register(new THREE.CanvasTexture(gCanvas), true, 120, 120);
+  // Streetlight pools along main avenues
+  for (let y = 32; y < 1024; y += 64) {
+    for (let x = 0; x < 1024; x += 256) {
+      gCtx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      gCtx.fillRect(x - 16, y - 3, 6, 6);
+      gCtx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+      gCtx.fillRect(x + 10, y - 3, 6, 6);
+    }
+  }
+  const groundGridTexture = register(new THREE.CanvasTexture(gCanvas), true, 48, 48);
 
-  // 8. Ocean Surface Texture (Oceanic City & Tidal Power Plants)
+  // 8. Ocean Surface Albedo & Wave Bump Map (Oceanic City & Tidal Power Plants)
   const oCanvas = document.createElement('canvas');
   oCanvas.width = 512;
   oCanvas.height = 512;
   const oCtx = oCanvas.getContext('2d')!;
   oCtx.fillStyle = '#031728';
   oCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 48; i++) {
-    const wy = (i * 17) % 512;
-    const wx = (i * 89) % 512;
-    oCtx.fillStyle = i % 3 === 0 ? 'rgba(45, 212, 191, 0.14)' : 'rgba(14, 165, 233, 0.10)';
-    oCtx.fillRect(wx, wy, 96, 4);
-  }
-  oCtx.strokeStyle = 'rgba(20, 184, 166, 0.25)';
-  oCtx.lineWidth = 2;
-  oCtx.strokeRect(0, 0, 512, 512);
-  const oceanSurfaceTexture = register(new THREE.CanvasTexture(oCanvas), true, 90, 90);
 
-  // 9. Lunar Regolith Surface Texture (Lunar Exploration Base)
+  const oBumpCanvas = document.createElement('canvas');
+  oBumpCanvas.width = 512;
+  oBumpCanvas.height = 512;
+  const obCtx = oBumpCanvas.getContext('2d')!;
+  obCtx.fillStyle = '#808080';
+  obCtx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 180; i++) {
+    const wy = (i * 19) % 512;
+    const wx = (i * 83) % 512;
+    const wLen = 48 + ((i * 29) % 84);
+    oCtx.fillStyle =
+      i % 4 === 0
+        ? 'rgba(45, 212, 191, 0.16)'
+        : i % 2 === 0
+          ? 'rgba(14, 165, 233, 0.11)'
+          : 'rgba(6, 78, 112, 0.18)';
+    oCtx.fillRect(wx, wy, wLen, 3);
+
+    const waveGrad = obCtx.createLinearGradient(wx, wy - 6, wx, wy + 6);
+    waveGrad.addColorStop(0, '#606060');
+    waveGrad.addColorStop(0.5, '#d0d0d0');
+    waveGrad.addColorStop(1, '#585858');
+    obCtx.fillStyle = waveGrad;
+    obCtx.fillRect(wx, wy - 5, wLen, 10);
+  }
+  const oceanSurfaceTexture = register(new THREE.CanvasTexture(oCanvas), true, 80, 80);
+  const oceanBumpTexture = register(new THREE.CanvasTexture(oBumpCanvas), false, 80, 80);
+
+  // 9. Lunar Regolith Surface & Crater Bump Maps (1024x1024)
   const lCanvas = document.createElement('canvas');
-  lCanvas.width = 512;
-  lCanvas.height = 512;
+  lCanvas.width = 1024;
+  lCanvas.height = 1024;
   const lCtx = lCanvas.getContext('2d')!;
-  lCtx.fillStyle = '#1d222d';
-  lCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 1200; i++) {
-    const lx = (i * 79) % 512;
-    const ly = (i * 151) % 512;
-    lCtx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.035)' : 'rgba(0, 0, 0, 0.18)';
-    lCtx.fillRect(lx, ly, 5, 5);
+  lCtx.fillStyle = '#202531';
+  lCtx.fillRect(0, 0, 1024, 1024);
+
+  const lBumpCanvas = document.createElement('canvas');
+  lBumpCanvas.width = 1024;
+  lBumpCanvas.height = 1024;
+  const lbCtx = lBumpCanvas.getContext('2d')!;
+  lbCtx.fillStyle = '#808080';
+  lbCtx.fillRect(0, 0, 1024, 1024);
+
+  for (let i = 0; i < 3600; i++) {
+    const lx = (i * 97) % 1024;
+    const ly = (i * 193) % 1024;
+    const sz = 2 + (i % 5);
+    lCtx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.18)';
+    lCtx.fillRect(lx, ly, sz, sz);
+    lbCtx.fillStyle = i % 2 === 0 ? '#969696' : '#686868';
+    lbCtx.fillRect(lx, ly, sz, sz);
   }
-  for (let c = 0; c < 18; c++) {
-    const cx = (c * 137 + 40) % 440 + 36;
-    const cy = (c * 193 + 60) % 440 + 36;
-    const r = 14 + ((c * 19) % 28);
-    lCtx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-    lCtx.lineWidth = 3;
+  for (let c = 0; c < 42; c++) {
+    const cx = ((c * 173 + 64) % 900) + 62;
+    const cy = ((c * 241 + 80) % 900) + 62;
+    const r = 14 + ((c * 23) % 44);
+    const craterGrad = lCtx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r * 1.15);
+    craterGrad.addColorStop(0, 'rgba(8, 11, 18, 0.55)');
+    craterGrad.addColorStop(0.75, 'rgba(22, 27, 38, 0.35)');
+    craterGrad.addColorStop(0.92, 'rgba(148, 163, 184, 0.24)');
+    craterGrad.addColorStop(1, 'rgba(32, 37, 49, 0)');
+    lCtx.fillStyle = craterGrad;
     lCtx.beginPath();
-    lCtx.arc(cx, cy, r, 0, Math.PI * 2);
-    lCtx.stroke();
-    lCtx.fillStyle = 'rgba(10, 13, 20, 0.45)';
-    lCtx.beginPath();
-    lCtx.arc(cx + 2, cy + 2, Math.max(4, r - 4), 0, Math.PI * 2);
+    lCtx.arc(cx, cy, r * 1.15, 0, Math.PI * 2);
     lCtx.fill();
+
+    const bumpGrad = lbCtx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 1.15);
+    bumpGrad.addColorStop(0, '#303030');
+    bumpGrad.addColorStop(0.78, '#666666');
+    bumpGrad.addColorStop(0.92, '#d8d8d8');
+    bumpGrad.addColorStop(1, '#808080');
+    lbCtx.fillStyle = bumpGrad;
+    lbCtx.beginPath();
+    lbCtx.arc(cx, cy, r * 1.15, 0, Math.PI * 2);
+    lbCtx.fill();
   }
-  const lunarSurfaceTexture = register(new THREE.CanvasTexture(lCanvas), true, 72, 72);
+  const lunarSurfaceTexture = register(new THREE.CanvasTexture(lCanvas), true, 36, 36);
+  const lunarBumpTexture = register(new THREE.CanvasTexture(lBumpCanvas), false, 36, 36);
+
+  // 9b. Blue Earth Texture for Lunar Sky (512x256)
+  const earthCanvas = document.createElement('canvas');
+  earthCanvas.width = 512;
+  earthCanvas.height = 256;
+  const eaCtx = earthCanvas.getContext('2d')!;
+  const oceanGrad = eaCtx.createLinearGradient(0, 0, 0, 256);
+  oceanGrad.addColorStop(0, '#bae6fd');
+  oceanGrad.addColorStop(0.14, '#0369a1');
+  oceanGrad.addColorStop(0.5, '#075985');
+  oceanGrad.addColorStop(0.86, '#0369a1');
+  oceanGrad.addColorStop(1, '#e0f2fe');
+  eaCtx.fillStyle = oceanGrad;
+  eaCtx.fillRect(0, 0, 512, 256);
+  // Stylized continents
+  eaCtx.fillStyle = 'rgba(34, 197, 94, 0.42)';
+  for (let i = 0; i < 14; i++) {
+    const cx = (i * 89 + 40) % 480;
+    const cy = 50 + ((i * 47) % 156);
+    eaCtx.beginPath();
+    eaCtx.ellipse(cx, cy, 24 + (i % 4) * 14, 14 + (i % 3) * 10, (i * 0.4) % Math.PI, 0, Math.PI * 2);
+    eaCtx.fill();
+  }
+  // Atmospheric cloud bands
+  eaCtx.fillStyle = 'rgba(248, 250, 252, 0.42)';
+  for (let i = 0; i < 24; i++) {
+    const cx = (i * 67) % 512;
+    const cy = 24 + ((i * 31) % 208);
+    eaCtx.beginPath();
+    eaCtx.ellipse(cx, cy, 38 + (i % 5) * 12, 6 + (i % 3) * 4, 0.12, 0, Math.PI * 2);
+    eaCtx.fill();
+  }
+  const earthSurfaceTexture = register(new THREE.CanvasTexture(earthCanvas), true);
+  earthSurfaceTexture.wrapS = THREE.RepeatWrapping;
+  earthSurfaceTexture.wrapT = THREE.ClampToEdgeWrapping;
 
   // 10. Aerial Cloud-Sea Texture (Sky City)
   const cCanvas = document.createElement('canvas');
@@ -439,19 +639,19 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const cCtx = cCanvas.getContext('2d')!;
   cCtx.fillStyle = '#111330';
   cCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 56; i++) {
     const px = (i * 103) % 512;
     const py = (i * 67) % 512;
-    const rad = 54 + ((i * 23) % 72);
+    const rad = 52 + ((i * 23) % 78);
     const cg = cCtx.createRadialGradient(px, py, 6, px, py, rad);
-    cg.addColorStop(0, i % 3 === 0 ? 'rgba(192, 132, 252, 0.22)' : 'rgba(56, 189, 248, 0.18)');
+    cg.addColorStop(0, i % 3 === 0 ? 'rgba(192, 132, 252, 0.25)' : 'rgba(56, 189, 248, 0.2)');
     cg.addColorStop(1, 'rgba(17, 19, 48, 0)');
     cCtx.fillStyle = cg;
     cCtx.beginPath();
     cCtx.arc(px, py, rad, 0, Math.PI * 2);
     cCtx.fill();
   }
-  const skyCloudsTexture = register(new THREE.CanvasTexture(cCanvas), true, 36, 36);
+  const skyCloudsTexture = register(new THREE.CanvasTexture(cCanvas), true, 32, 32);
 
   // 11. Soft Radial Contact Shadow
   const sCanvas = document.createElement('canvas');
@@ -672,9 +872,15 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     gatePadTexture,
     approachRunwayTexture,
     buildingEmissive,
+    buildingFacadeAlbedo,
+    buildingFacadeBump,
+    buildingFacadeRoughness,
     groundGridTexture,
     oceanSurfaceTexture,
+    oceanBumpTexture,
     lunarSurfaceTexture,
+    lunarBumpTexture,
+    earthSurfaceTexture,
     skyCloudsTexture,
     contactShadow,
     particleGlow,

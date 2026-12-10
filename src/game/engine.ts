@@ -8,6 +8,7 @@ import { createTrack, TrackData, TrackSample } from './track';
 import {
   ActiveQuizTelemetry,
   ChassisStyle,
+  CourseDetailLevel,
   CourseId,
   EarnedRaceCard,
   GameMode,
@@ -253,8 +254,10 @@ export class RaceEngine {
   private courseKey = 'orbital';
   private courseId: CourseId = 'orbital';
   private machineId: MachineId = 'phantom';
-  private playerModelDetail: PlayerModelDetail = 'ultra';
+  private playerModelDetail: PlayerModelDetail = 'hero';
+  private courseDetail: CourseDetailLevel = 'detailed';
   private speedClass: SpeedClass = 'normal';
+  private builtRacersSignature = '';
 
   private racers: RacerState[] = [];
   private playerRacer!: RacerState;
@@ -332,12 +335,16 @@ export class RaceEngine {
     container: HTMLElement,
     onTelemetry: (telemetry: RaceTelemetry) => void,
     onContextLost: (lost: boolean) => void,
-    onCollectionChange?: () => void
+    onCollectionChange?: () => void,
+    initialPlayerModelDetail: PlayerModelDetail = 'hero',
+    initialCourseDetail: CourseDetailLevel = 'detailed'
   ) {
     this.container = container;
     this.onTelemetry = onTelemetry;
     this.onContextLostCb = onContextLost;
     this.onCollectionChange = onCollectionChange;
+    this.playerModelDetail = initialPlayerModelDetail;
+    this.courseDetail = initialCourseDetail;
 
     this.loadBestLapForCourse(this.courseKey);
 
@@ -405,7 +412,7 @@ export class RaceEngine {
 
     this.maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(this.maxAnisotropy);
-    this.track = createTrack(this.courseKey, this.textures, this.isSoftwareGl);
+    this.track = createTrack(this.courseKey, this.textures, this.isSoftwareGl, this.courseDetail);
     scene.add(this.track.group);
     this.itemSystem = new TrackItemSystem(scene, this.track, this.maxAnisotropy, this.textures);
 
@@ -559,7 +566,7 @@ export class RaceEngine {
     this.scene.remove(this.track.group);
     this.track.dispose();
 
-    this.track = createTrack(this.courseKey, this.textures, this.isSoftwareGl);
+    this.track = createTrack(this.courseKey, this.textures, this.isSoftwareGl, this.courseDetail);
     this.scene.add(this.track.group);
     this.itemSystem = new TrackItemSystem(this.scene, this.track, this.maxAnisotropy, this.textures);
     this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
@@ -622,6 +629,24 @@ export class RaceEngine {
     }
   }
 
+  public setCourseDetail(detail: CourseDetailLevel): void {
+    if (this.courseDetail === detail) return;
+    this.courseDetail = detail;
+    if (this.phase === 'menu') {
+      this.itemSystem.dispose();
+      this.scene.remove(this.track.group);
+      this.track.dispose();
+
+      this.track = createTrack(this.courseKey, this.textures, this.isSoftwareGl, this.courseDetail);
+      this.scene.add(this.track.group);
+      this.itemSystem = new TrackItemSystem(this.scene, this.track, this.maxAnisotropy, this.textures);
+      this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
+
+      this.resetGridPositions();
+      this.emitTelemetry();
+    }
+  }
+
   public setSpeedClass(cls: SpeedClass): void {
     if (this.speedClass === cls) return;
     this.speedClass = cls;
@@ -660,6 +685,10 @@ export class RaceEngine {
     this.assistedLaneIndex = THREE.MathUtils.clamp(laneIndex, 0, LANE_LATERALS.length - 1);
   }
 
+  private getRacersSignature(): string {
+    return `${this.gameMode}:${this.machineId}:${this.playerModelDetail}`;
+  }
+
   public startRace(): void {
     const collectedParts = getCollectionProgress(loadCardCollection()).collectedTerms;
     if (!isMachineUnlocked(this.machineId, collectedParts)) {
@@ -670,7 +699,11 @@ export class RaceEngine {
     this.itemSystem.resetDynamicHazards();
     this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
     this.phase = 'countdown';
-    this.buildRacers();
+    if (this.racers.length === 0 || this.builtRacersSignature !== this.getRacersSignature()) {
+      this.buildRacers();
+    } else {
+      this.rebuildGhosts();
+    }
     this.resetGridPositions();
     this.countdownTimer = 3.2;
     this.finishCelebrationTimer = 0;
@@ -746,7 +779,11 @@ export class RaceEngine {
     this.audio.updateEngine(0, false, false);
     this.itemSystem.resetDynamicHazards();
     this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
-    this.buildRacers();
+    if (this.racers.length === 0 || this.builtRacersSignature !== this.getRacersSignature()) {
+      this.buildRacers();
+    } else {
+      this.rebuildGhosts();
+    }
     this.resetGridPositions();
     this.camInitialized = false;
     this.hitAlertSource = null;
@@ -783,6 +820,7 @@ export class RaceEngine {
       r.model.dispose();
     }
     this.racers = [];
+    this.builtRacersSignature = this.getRacersSignature();
 
     const playerSpec = this.getSelectedSpec();
     const castShadow = !this.isSoftwareGl;
@@ -1177,8 +1215,20 @@ export class RaceEngine {
     const rawDelta = this.clock.getDelta();
     const dt = Math.min(rawDelta, 0.05);
 
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (this.isSoftwareGl) {
+        this.frameId = window.setTimeout(this.tick, 250);
+      } else {
+        this.frameId = requestAnimationFrame(this.tick);
+      }
+      return;
+    }
+
     this.step(dt);
-    this.renderer.render(this.scene, this.camera);
+    const gl = this.renderer.getContext();
+    if (!gl.isContextLost()) {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -2808,8 +2858,11 @@ export class RaceEngine {
     }
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
-    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 54, 6, dt);
-    this.camera.updateProjectionMatrix();
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, 54, 6, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.002) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private updateRaceCamera(dt: number, accelerating: boolean): void {
@@ -2849,8 +2902,10 @@ export class RaceEngine {
     const speedRatio = THREE.MathUtils.clamp(r.speed / 120, 0, 1.2);
     const targetFov = 62 + speedRatio * 12 + (accelerating ? 9 : 0);
     this.camFov = THREE.MathUtils.damp(this.camFov, targetFov, 7, dt);
-    this.camera.fov = this.camFov;
-    this.camera.updateProjectionMatrix();
+    if (Math.abs(this.camFov - this.camera.fov) > 0.002) {
+      this.camera.fov = this.camFov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private updateSpeedDust(): void {

@@ -5,7 +5,7 @@ import { RaceHud, TouchDragIndicator } from './components/RaceHud';
 import { SettingsModal } from './components/SettingsModal';
 import { BgmManager } from './game/bgm';
 import { RaceEngine } from './game/engine';
-import { GameMode, isMachineUnlocked, MachineId, PlayerModelDetail, RaceTelemetry, resolveSubCourse, SpeedClass } from './game/types';
+import { CourseDetailLevel, GameMode, isMachineUnlocked, MachineId, PlayerModelDetail, RaceTelemetry, resolveSubCourse, SpeedClass } from './game/types';
 import { CardCollectionMap, TermStats } from './types';
 import { getCollectionProgress, loadCardCollection, loadTermStats } from './utils/cardCollection';
 import { useFullscreen } from './utils/fullscreen';
@@ -144,13 +144,14 @@ export default function App() {
       () => {
         setCollection(loadCardCollection());
         setTermStats(loadTermStats());
-      }
+      },
+      initialSettings.playerModelDetail,
+      initialSettings.courseDetail
     );
     engine.setMuted(initialSettings.masterMuted);
     engine.setSfxEnabled(initialSettings.sfxEnabled);
     engine.setSfxVolume(initialSettings.sfxVolume);
     engine.setGhostVisibility(initialSettings.showBestGhost, initialSettings.showLastGhost);
-    engine.setPlayerModelDetail(initialSettings.playerModelDetail);
     engineRef.current = engine;
     setMinimapPoints(engine.getMinimapPoints());
 
@@ -345,13 +346,21 @@ export default function App() {
     engineRef.current?.setSpeedClass(cls);
   }, []);
 
+  const startingRaceRef = useRef(false);
+
   const handleStartRace = useCallback(async () => {
-    if (bgmPreparing) return;
+    if (startingRaceRef.current || bgmPreparing) return;
+    startingRaceRef.current = true;
     setBgmPreparing(true);
     try {
-      await bgmRef.current?.prepareAndStartRace(settingsRef.current.raceBgm);
+      try {
+        await bgmRef.current?.prepareAndStartRace(settingsRef.current.raceBgm);
+      } catch {
+        // Proceed with race launch even if BGM initialization fails
+      }
       engineRef.current?.startRace();
     } finally {
+      startingRaceRef.current = false;
       setBgmPreparing(false);
     }
   }, [bgmPreparing]);
@@ -424,9 +433,19 @@ export default function App() {
   const handleSelectPlayerModelDetail = useCallback((detail: PlayerModelDetail) => {
     setSettings((prev) => {
       if (prev.playerModelDetail === detail) return prev;
-      const next: GameSettings = { ...prev, playerModelDetail: detail };
+      const next: GameSettings = { ...prev, playerModelDetail: detail, modelTierV2: true };
       saveGameSettings(next);
       engineRef.current?.setPlayerModelDetail(detail);
+      return next;
+    });
+  }, []);
+
+  const handleSelectCourseDetail = useCallback((detail: CourseDetailLevel) => {
+    setSettings((prev) => {
+      if (prev.courseDetail === detail) return prev;
+      const next: GameSettings = { ...prev, courseDetail: detail };
+      saveGameSettings(next);
+      engineRef.current?.setCourseDetail(detail);
       return next;
     });
   }, []);
@@ -558,6 +577,7 @@ export default function App() {
         onChangeBgmVolume={handleChangeBgmVolume}
         onChangeSfxVolume={handleChangeSfxVolume}
         onSelectPlayerModelDetail={handleSelectPlayerModelDetail}
+        onSelectCourseDetail={handleSelectCourseDetail}
         onSelectQuizHudLayout={handleSelectQuizHudLayout}
       />
 

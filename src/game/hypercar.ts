@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ChassisStyle, PlayerModelDetail } from './types';
+import { buildPhantomHero } from './phantomHero';
+import { buildValkyrieHero } from './valkyrieHero';
 
 export interface MachineSurfaceTextures {
   hullPanelBump: THREE.Texture;
@@ -35,6 +37,8 @@ type BucketKey =
   | 'accentGlow'
   | 'headlight'
   | 'tailLight';
+
+const heroBucketCache = new Map<'phantom' | 'valkyrie', Partial<Record<BucketKey, THREE.BufferGeometry>>>();
 
 interface SweptWingParams {
   side: -1 | 1;
@@ -521,14 +525,20 @@ export function createHypercarMesh(
   chassisStyle: ChassisStyle = 'valkyrie',
   ghostOpacity: number | null = null,
   machineTextures?: MachineSurfaceTextures,
-  detailTier: PlayerModelDetail = 'ultra'
+  detailTier: PlayerModelDetail = 'hero'
 ): HypercarModel {
   const isGhost = ghostOpacity !== null;
   const gOpacity = ghostOpacity ?? 1;
   const effectiveCastShadow = isGhost ? false : castShadow;
   const isPlayerChassis =
     chassisStyle === 'phantom' || chassisStyle === 'valkyrie' || chassisStyle === 'tempest';
-  const isNextGenUltra = !isGhost && detailTier === 'ultra' && isPlayerChassis;
+  const isHeroModel = !isGhost && detailTier === 'hero' && isPlayerChassis;
+  const heroCacheKey: 'phantom' | 'valkyrie' | null =
+    isHeroModel && (chassisStyle === 'phantom' || chassisStyle === 'valkyrie') ? chassisStyle : null;
+  const cachedHeroBuckets = heroCacheKey ? heroBucketCache.get(heroCacheKey) : undefined;
+  const usingCachedBuckets = Boolean(cachedHeroBuckets);
+  const isNextGenUltra =
+    !isGhost && (detailTier === 'hero' || detailTier === 'ultra') && isPlayerChassis;
   const isLegacyUltra = !isGhost && detailTier === 'standard' && isPlayerChassis;
   const hasAnimatedBoosters = !isGhost && isPlayerChassis;
 
@@ -797,6 +807,7 @@ export function createHypercarMesh(
     sz = 1,
     uvMode: 'box' | 'keep' = 'box'
   ) => {
+    if (usingCachedBuckets) return;
     const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
     _pos.set(px, py, pz);
     _euler.set(rx, ry, rz);
@@ -840,29 +851,32 @@ export function createHypercarMesh(
     phase: number;
   }[] = [];
 
-  // Shared multi-stage turbine levitation pod geometries (disposed after bucketing)
-  const podHousingGeo = new THREE.LatheGeometry(
-    [
-      new THREE.Vector2(0.0, -0.15),
-      new THREE.Vector2(0.28, -0.15),
-      new THREE.Vector2(0.39, -0.07),
-      new THREE.Vector2(0.45, -0.01),
-      new THREE.Vector2(0.45, 0.05),
-      new THREE.Vector2(0.39, 0.07),
-      new THREE.Vector2(0.41, 0.13),
-      new THREE.Vector2(0.33, 0.18),
-      new THREE.Vector2(0.2, 0.2),
-      new THREE.Vector2(0.0, 0.2),
-    ],
-    22
-  );
-  const podStatorRingGeo = new THREE.TorusGeometry(0.34, 0.036, 8, 24);
-  podStatorRingGeo.rotateX(Math.PI / 2);
-  const podOuterCoilGeo = new THREE.TorusGeometry(0.27, 0.036, 10, 24);
-  podOuterCoilGeo.rotateX(Math.PI / 2);
-  const podInnerCoreGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.05, 16);
+  // Shared multi-stage turbine levitation pod geometries (disposed after bucketing; unused for hero builders)
+  const podHousingGeo = !heroCacheKey
+    ? new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0.0, -0.15),
+          new THREE.Vector2(0.28, -0.15),
+          new THREE.Vector2(0.39, -0.07),
+          new THREE.Vector2(0.45, -0.01),
+          new THREE.Vector2(0.45, 0.05),
+          new THREE.Vector2(0.39, 0.07),
+          new THREE.Vector2(0.41, 0.13),
+          new THREE.Vector2(0.33, 0.18),
+          new THREE.Vector2(0.2, 0.2),
+          new THREE.Vector2(0.0, 0.2),
+        ],
+        22
+      )
+    : null;
+  const podStatorRingGeo = !heroCacheKey ? new THREE.TorusGeometry(0.34, 0.036, 8, 24) : null;
+  podStatorRingGeo?.rotateX(Math.PI / 2);
+  const podOuterCoilGeo = !heroCacheKey ? new THREE.TorusGeometry(0.27, 0.036, 10, 24) : null;
+  podOuterCoilGeo?.rotateX(Math.PI / 2);
+  const podInnerCoreGeo = !heroCacheKey ? new THREE.CylinderGeometry(0.14, 0.16, 0.05, 16) : null;
 
   const addTurbinePod = (px: number, pz: number, py = -0.16, scale = 1.0) => {
+    if (!podHousingGeo || !podStatorRingGeo || !podOuterCoilGeo || !podInnerCoreGeo) return;
     addPart('titanium', podHousingGeo, px, py, pz, 0, 0, 0, scale, scale, scale, 'keep');
     addPart('carbon', podStatorRingGeo, px, py - 0.07 * scale, pz, 0, 0, 0, scale, scale, scale, 'box');
     addPart('accentGlow', podOuterCoilGeo, px, py - 0.12 * scale, pz, 0, 0, 0, scale, scale, scale, 'box');
@@ -999,37 +1013,39 @@ export function createHypercarMesh(
     flameGeo: THREE.BufferGeometry,
     coreFlameGeo: THREE.BufferGeometry
   ) => {
-    const outerNozzleGeo = new THREE.LatheGeometry(
-      [
-        new THREE.Vector2(nozzleRadius * 0.72, -nozzleLen * 0.5),
-        new THREE.Vector2(nozzleRadius * 0.92, -nozzleLen * 0.45),
-        new THREE.Vector2(nozzleRadius * 1.04, -nozzleLen * 0.1),
-        new THREE.Vector2(nozzleRadius * 0.96, nozzleLen * 0.15),
-        new THREE.Vector2(nozzleRadius * 1.02, nozzleLen * 0.35),
-        new THREE.Vector2(nozzleRadius * 0.86, nozzleLen * 0.5),
-        new THREE.Vector2(nozzleRadius * 0.68, nozzleLen * 0.5),
-      ],
-      20
-    );
-    outerNozzleGeo.rotateX(Math.PI / 2);
+    if (!usingCachedBuckets) {
+      const outerNozzleGeo = new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(nozzleRadius * 0.72, -nozzleLen * 0.5),
+          new THREE.Vector2(nozzleRadius * 0.92, -nozzleLen * 0.45),
+          new THREE.Vector2(nozzleRadius * 1.04, -nozzleLen * 0.1),
+          new THREE.Vector2(nozzleRadius * 0.96, nozzleLen * 0.15),
+          new THREE.Vector2(nozzleRadius * 1.02, nozzleLen * 0.35),
+          new THREE.Vector2(nozzleRadius * 0.86, nozzleLen * 0.5),
+          new THREE.Vector2(nozzleRadius * 0.68, nozzleLen * 0.5),
+        ],
+        20
+      );
+      outerNozzleGeo.rotateX(Math.PI / 2);
 
-    const innerLinerGeo = new THREE.CylinderGeometry(nozzleRadius * 0.74, nozzleRadius * 0.66, nozzleLen * 0.88, 16, 1, true);
-    innerLinerGeo.rotateX(Math.PI / 2);
+      const innerLinerGeo = new THREE.CylinderGeometry(nozzleRadius * 0.74, nozzleRadius * 0.66, nozzleLen * 0.88, 16, 1, true);
+      innerLinerGeo.rotateX(Math.PI / 2);
 
-    const coreDiskGeo = new THREE.CylinderGeometry(nozzleRadius * 0.56, nozzleRadius * 0.56, 0.06, 16);
-    coreDiskGeo.rotateX(Math.PI / 2);
+      const coreDiskGeo = new THREE.CylinderGeometry(nozzleRadius * 0.56, nozzleRadius * 0.56, 0.06, 16);
+      coreDiskGeo.rotateX(Math.PI / 2);
 
-    const petalRingGeo = new THREE.TorusGeometry(nozzleRadius * 0.88, 0.025, 8, 12);
+      const petalRingGeo = new THREE.TorusGeometry(nozzleRadius * 0.88, 0.025, 8, 12);
 
-    addPart('titanium', outerNozzleGeo, tx, ty, tz, 0, 0, 0, 1, 1, 1, 'keep');
-    addPart('carbon', innerLinerGeo, tx, ty, tz - nozzleLen * 0.05, 0, 0, 0, 1, 1, 1, 'box');
-    addPart('carbon', petalRingGeo, tx, ty, tz - nozzleLen * 0.46, 0, 0, 0, 1, 1, 1, 'box');
-    addPart('accentGlow', coreDiskGeo, tx, ty, tz - nozzleLen * 0.18, 0, 0, 0, 1, 1, 1, 'box');
+      addPart('titanium', outerNozzleGeo, tx, ty, tz, 0, 0, 0, 1, 1, 1, 'keep');
+      addPart('carbon', innerLinerGeo, tx, ty, tz - nozzleLen * 0.05, 0, 0, 0, 1, 1, 1, 'box');
+      addPart('carbon', petalRingGeo, tx, ty, tz - nozzleLen * 0.46, 0, 0, 0, 1, 1, 1, 'box');
+      addPart('accentGlow', coreDiskGeo, tx, ty, tz - nozzleLen * 0.18, 0, 0, 0, 1, 1, 1, 'box');
 
-    outerNozzleGeo.dispose();
-    innerLinerGeo.dispose();
-    coreDiskGeo.dispose();
-    petalRingGeo.dispose();
+      outerNozzleGeo.dispose();
+      innerLinerGeo.dispose();
+      coreDiskGeo.dispose();
+      petalRingGeo.dispose();
+    }
 
     if (hasAnimatedBoosters) {
       const bladeCount = isNextGenUltra ? 8 : 6;
@@ -1848,7 +1864,56 @@ export function createHypercarMesh(
     }
     }
   } else if (chassisStyle === 'phantom') {
-    if (isNextGenUltra) {
+    if (isHeroModel) {
+      // =======================================================================
+      // PHANTOM-V HERO (PROPOSED TOP TIER): spline-lofted skins, panel shut lines, rivets,
+      // louvers, sprung suspension and fan-faced intakes + active aero flaps & triple nozzles.
+      // =======================================================================
+      if (!usingCachedBuckets) {
+        buildPhantomHero({
+          add: (bucket, geo, uvMode = 'box') => {
+            addPart(bucket, geo, 0, 0, 0, 0, 0, 0, 1, 1, 1, uvMode);
+            geo.dispose();
+          },
+        });
+        addUltraCockpitInterior(0.34, 0.12, 1.0, true);
+      }
+
+      // Active Rear Aero Split Airfoil Flaps (micro-trim at idle, tuck sleekly on boost)
+      [-1, 1].forEach((side, idx) => {
+        const activeFlapGeo = trackGeo(
+          createCrankedWingGeometry(side as -1 | 1, [
+            { x: -0.22, y: 0, zFront: 0.11, zBack: -0.11, thick: 0.034 },
+            { x: 0.23, y: 0.01, zFront: 0.07, zBack: -0.13, thick: 0.026 },
+          ])
+        );
+        applyBoxUVs(activeFlapGeo, defaultUvScale.secondary);
+        const flap = new THREE.Mesh(activeFlapGeo, secondaryMat);
+        flap.position.set(side * 0.36, 0.42, -2.14);
+        flap.rotation.set(0.22, 0, side * 0.08);
+        chassisGroup.add(flap);
+        animatedAeroFlaps.push({
+          mesh: flap,
+          baseRotX: 0.22,
+          cruiseTilt: -0.05,
+          boostTilt: -0.22,
+          phase: idx * 0.85,
+        });
+      });
+
+      // Triple-nozzle vectoring array (animated rotors, irises and plasma rings)
+      const flameGeo = trackGeo(new THREE.ConeGeometry(0.155, 1.2, 14));
+      flameGeo.rotateX(-Math.PI / 2);
+      flameGeo.translate(0, 0, -0.6);
+      const coreFlameGeo = trackGeo(new THREE.ConeGeometry(0.14, 1.14, 10));
+      coreFlameGeo.rotateX(-Math.PI / 2);
+      coreFlameGeo.translate(0, 0, -0.57);
+
+      [-0.5, 0, 0.5].forEach((tx, idx) => {
+        const ty = idx === 1 ? 0.15 : 0.04;
+        addAfterburner(tx, ty, -2.2, 0.195, 0.38, 0.155, 1.2, flameGeo, coreFlameGeo);
+      });
+    } else if (isNextGenUltra) {
       // =======================================================================
       // PHANTOM-V (NEXT-GEN ULTRA): Crimson x Pearl White x Ice Cyan Stealth Forward-Swept Flagship
       // =======================================================================
@@ -2611,7 +2676,54 @@ export function createHypercarMesh(
     }
     }
   } else if (chassisStyle === 'valkyrie') {
-    if (isNextGenUltra) {
+    if (isHeroModel) {
+      // =======================================================================
+      // VALKYRIE-X HERO: spline-lofted GT monocoque, cobalt sidepods, triple-element
+      // swan-neck rear wing. Geometry lives in valkyrieHero.ts; colours are unchanged.
+      // =======================================================================
+      if (!usingCachedBuckets) {
+        buildValkyrieHero({
+          add: (bucket, geo, uvMode = 'box') => {
+            addPart(bucket, geo, 0, 0, 0, 0, 0, 0, 1, 1, 1, uvMode);
+            geo.dispose();
+          },
+        });
+        addUltraCockpitInterior(0.33, -0.02, 1.0, true);
+      }
+
+      // Element 4: Animated Active DRS Upper Carbon Airfoil Flap cleanly separated above cascade foil
+      const drsFlapGeo = trackGeo(
+        createFullSpanWingGeometry([
+          { x: -1.18, y: 0.018, zFront: 0.06, zBack: -0.1, thick: 0.036 },
+          { x: -0.6, y: 0.008, zFront: 0.08, zBack: -0.08, thick: 0.04 },
+          { x: 0.0, y: 0.0, zFront: 0.085, zBack: -0.075, thick: 0.042 },
+          { x: 0.6, y: 0.008, zFront: 0.08, zBack: -0.08, thick: 0.04 },
+          { x: 1.18, y: 0.018, zFront: 0.06, zBack: -0.1, thick: 0.036 },
+        ])
+      );
+      applyBoxUVs(drsFlapGeo, defaultUvScale.carbon);
+      const drsFlapMesh = new THREE.Mesh(drsFlapGeo, carbonMat);
+      drsFlapMesh.position.set(0, 1.03, -2.32);
+      drsFlapMesh.rotation.set(0.24, 0, 0);
+      chassisGroup.add(drsFlapMesh);
+      animatedAeroFlaps.push({
+        mesh: drsFlapMesh,
+        baseRotX: 0.24,
+        cruiseTilt: -0.05,
+        boostTilt: -0.22,
+        phase: 0,
+      });
+
+      // Twin oversized afterburners (animated rotors, irises and plasma rings)
+      const flameGeo = trackGeo(new THREE.ConeGeometry(0.18, 1.3, 14));
+      flameGeo.rotateX(-Math.PI / 2);
+      flameGeo.translate(0, 0, -0.65);
+      const coreFlameGeo = trackGeo(new THREE.ConeGeometry(0.165, 1.24, 10));
+      coreFlameGeo.rotateX(-Math.PI / 2);
+      coreFlameGeo.translate(0, 0, -0.62);
+
+      [-0.44, 0.44].forEach((tx) => addAfterburner(tx, 0.06, -2.4, 0.24, 0.4, 0.18, 1.3, flameGeo, coreFlameGeo));
+    } else if (isNextGenUltra) {
       // =======================================================================
       // VALKYRIE-X (NEXT-GEN ULTRA): Pearl Titanium x Deep Cobalt Vision-GT Prototype + Active Swan-Neck GT Wing
       // =======================================================================
@@ -4015,10 +4127,10 @@ export function createHypercarMesh(
   }
 
   // Dispose shared pod templates before merging buckets
-  podHousingGeo.dispose();
-  podStatorRingGeo.dispose();
-  podOuterCoilGeo.dispose();
-  podInnerCoreGeo.dispose();
+  podHousingGeo?.dispose();
+  podStatorRingGeo?.dispose();
+  podOuterCoilGeo?.dispose();
+  podInnerCoreGeo?.dispose();
 
   // Merge each material bucket into a single optimized Mesh
   const bucketConfig: {
@@ -4029,8 +4141,8 @@ export function createHypercarMesh(
   }[] = [
     { key: 'hull', mat: hullMat, castShadow: effectiveCastShadow, receiveShadow: false },
     { key: 'secondary', mat: secondaryMat, castShadow: effectiveCastShadow, receiveShadow: false },
-    { key: 'carbon', mat: carbonMat, castShadow: effectiveCastShadow, receiveShadow: false },
-    { key: 'titanium', mat: brushedTitaniumMat, castShadow: effectiveCastShadow, receiveShadow: false },
+    { key: 'carbon', mat: carbonMat, castShadow: isHeroModel ? false : effectiveCastShadow, receiveShadow: false },
+    { key: 'titanium', mat: brushedTitaniumMat, castShadow: isHeroModel ? false : effectiveCastShadow, receiveShadow: false },
     { key: 'cockpitInterior', mat: cockpitInteriorMat, castShadow: false, receiveShadow: false },
     { key: 'accentGlow', mat: accentGlowMat, castShadow: false, receiveShadow: false },
     { key: 'headlight', mat: headlightMat, castShadow: false, receiveShadow: false },
@@ -4038,19 +4150,33 @@ export function createHypercarMesh(
     { key: 'canopy', mat: canopyMat, castShadow: false, receiveShadow: false },
   ];
 
+  const newHeroCache: Partial<Record<BucketKey, THREE.BufferGeometry>> = {};
   for (const cfg of bucketConfig) {
-    const parts = buckets[cfg.key];
-    if (parts.length === 0) continue;
-    const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
-    if (parts.length > 1) {
-      parts.forEach((p) => p.dispose());
+    let merged: THREE.BufferGeometry | undefined;
+    if (cachedHeroBuckets) {
+      merged = cachedHeroBuckets[cfg.key];
+      if (!merged) continue;
+    } else {
+      const parts = buckets[cfg.key];
+      if (parts.length === 0) continue;
+      merged = (parts.length === 1 ? parts[0] : mergeGeometries(parts, false)) ?? undefined;
+      if (parts.length > 1) {
+        parts.forEach((p) => p.dispose());
+      }
+      if (!merged) continue;
+      if (heroCacheKey) {
+        newHeroCache[cfg.key] = merged;
+      } else {
+        trackGeo(merged);
+      }
     }
-    if (!merged) continue;
-    trackGeo(merged);
     const mesh = new THREE.Mesh(merged, cfg.mat);
     mesh.castShadow = cfg.castShadow;
     mesh.receiveShadow = cfg.receiveShadow;
     chassisGroup.add(mesh);
+  }
+  if (heroCacheKey && !cachedHeroBuckets) {
+    heroBucketCache.set(heroCacheKey, newHeroCache);
   }
 
   // Grounded Contact Shadow Plane (sits flush at Y = 0.03 above track)
