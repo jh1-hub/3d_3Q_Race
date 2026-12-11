@@ -360,15 +360,15 @@ export function SettingsModal({
                 </div>
               </div>
 
-              {/* Player Machine Detail Tier Selector */}
+              {/* Player Machine & Linked VFX/Gate/Item Quality Tier Selector */}
               <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Sparkles className="h-4 w-4 shrink-0 text-cyan-400" />
-                    <span className="text-sm font-bold text-white">自機モデル品質</span>
+                    <span className="text-sm font-bold text-white">機体・演出クオリティ</span>
                   </div>
                   <span className="text-[11px] text-slate-400">
-                    重い場合は従来版・軽量版に切り替え可能
+                    機体・ゲート・アイテム・エフェクト・背景演出を連動調整
                   </span>
                 </div>
                 <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -381,9 +381,9 @@ export function SettingsModal({
                         : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <div className="text-xs font-bold">今回提案（ヒーロー）</div>
+                    <div className="text-xs font-bold">ヒーロー（最高精細）</div>
                     <div className="mt-0.5 text-[10px] text-slate-400">
-                      スプライン曲面・サス・ファン再現の最高精細モデル
+                      最高精細機体＋光のゲート膜・光跡・空/海/交通演出
                     </div>
                   </button>
                   <button
@@ -395,9 +395,9 @@ export function SettingsModal({
                         : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <div className="text-xs font-bold">従来モデル（次世代）</div>
+                    <div className="text-xs font-bold">次世代（バランス）</div>
                     <div className="mt-0.5 text-[10px] text-slate-400">
-                      これまでの流線造形＋可動エアロ・ブースター
+                      精細モデル＋立体ゲート・多層アイテム・速度演出
                     </div>
                   </button>
                   <button
@@ -409,9 +409,9 @@ export function SettingsModal({
                         : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-white'
                     }`}
                   >
-                    <div className="text-xs font-bold">軽量版（前のモデル）</div>
+                    <div className="text-xs font-bold">軽量版（軽快動作）</div>
                     <div className="mt-0.5 text-[10px] text-slate-400">
-                      さらに負荷を抑えたシンプル・軽量モデル
+                      描画負荷を抑えたシンプル機体・軽量エフェクト
                     </div>
                   </button>
                 </div>

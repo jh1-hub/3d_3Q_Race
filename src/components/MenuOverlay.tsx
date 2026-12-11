@@ -35,7 +35,7 @@ import {
 import { CardCollectionMap } from '../types';
 import { getCollectionProgress, RARITY_META } from '../utils/cardCollection';
 import { formatDeltaTime, formatRaceTime } from '../utils/formatTime';
-import { getTermEmoji } from '../utils/termIcon';
+import { getTermEmoji, getTermIcon } from '../utils/termIcon';
 
 interface MenuOverlayProps {
   telemetry: RaceTelemetry;
@@ -136,27 +136,47 @@ export function MenuOverlay({
         <div className="max-h-44 space-y-2 overflow-y-auto pr-1">
           {telemetry.missedQuestions.map((miss, idx) => {
             const isOwned = Boolean(collection[miss.termId]);
+            const meta = RARITY_META[miss.rarity];
             const content = (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                  <span className="font-display font-bold text-amber-300">
-                    正解: {miss.termName}
+              <div className="flex items-start gap-3">
+                <div
+                  className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border ${meta.borderClass} ${meta.bgClass}`}
+                  aria-hidden="true"
+                >
+                  <span className="text-2xl leading-none">{getTermEmoji(miss.termName)}</span>
+                  <span
+                    className={`absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded border border-white/15 bg-slate-950/90 ${meta.colorClass}`}
+                  >
+                    {getTermIcon(miss.termName, 10)}
                   </span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-red-300">
-                      選択: {miss.chosenTermName}
-                    </span>
-                    {isOwned && (
-                      <span className="text-[10px] font-semibold text-cyan-300">
-                        図鑑 →
-                      </span>
-                    )}
-                  </div>
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                  {miss.explanation}
-                </p>
-              </>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`font-mono-num text-[10px] font-bold ${meta.colorClass}`}>
+                        {miss.rarity}
+                      </span>
+                      <span className="font-display font-bold text-amber-300">
+                        正解: {miss.termName}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] text-red-300">
+                        <span aria-hidden="true">{getTermEmoji(miss.chosenTermName)}</span>
+                        <span>選択: {miss.chosenTermName}</span>
+                      </span>
+                      {isOwned && (
+                        <span className="text-[10px] font-semibold text-cyan-300">
+                          図鑑 →
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                    {miss.explanation}
+                  </p>
+                </div>
+              </div>
             );
 
             return isOwned ? (
@@ -498,7 +518,7 @@ export function MenuOverlay({
                   {telemetry.standings.map((row) => (
                     <div
                       key={row.id}
-                      className={`flex items-center justify-between py-2 text-xs ${
+                      className={`flex items-center justify-between py-1.5 text-xs ${
                         row.isPlayer ? 'font-bold text-cyan-300' : 'text-slate-300'
                       }`}
                     >

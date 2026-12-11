@@ -16,9 +16,10 @@ import {
   buildTrackStreetlightGeometries,
   SceneryBuildContext,
   TurbineBladeTransform,
+  ViaductTrafficSpec,
 } from './scenery';
 import { ProceduralTextures } from './textures';
-import { CourseDetailLevel, CourseId, resolveSubCourse } from './types';
+import { CourseDetailLevel, CourseId, PlayerModelDetail, resolveSubCourse } from './types';
 
 export interface TrackSample {
   s: number; // 0..1 normalized progress
@@ -200,14 +201,18 @@ function getCourseControlPoints(courseId: CourseId, variantIndex = 0): THREE.Vec
 }
 
 const _turbDummy = new THREE.Object3D();
+const _trafficMat = new THREE.Matrix4();
 
 export function createTrack(
   courseKey: string,
   textures: ProceduralTextures,
   isSoftwareGl: boolean,
-  courseDetail: CourseDetailLevel = 'detailed'
+  courseDetail: CourseDetailLevel = 'detailed',
+  detailTier: PlayerModelDetail = 'hero'
 ): TrackData {
   const isDetailedCourse = courseDetail === 'detailed';
+  const isHeroTier = detailTier === 'hero';
+  const isUltraPlusTier = detailTier === 'hero' || detailTier === 'ultra';
   const courseSpec = resolveSubCourse(courseKey);
   const courseId = courseSpec.baseCourseId;
   const group = new THREE.Group();
@@ -889,6 +894,43 @@ export function createTrack(
   bannerFront.position.set(0, 10.7, -1.0);
   bannerFront.rotation.y = Math.PI;
   gantryGroup.add(bannerFront);
+
+  let gantryHoloRing: THREE.Mesh | null = null;
+  if (isUltraPlusTier) {
+    const beamMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: courseSpec.railColor,
+        transparent: true,
+        opacity: isHeroTier ? 0.19 : 0.12,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    const beamGeo = trackGeo(new THREE.CylinderGeometry(0.45, 3.2, isHeroTier ? 78 : 48, 12, 1, true));
+    [-halfWidth - 0.9, halfWidth + 0.9].forEach((px) => {
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.set(px, isHeroTier ? 51 : 36, 0);
+      gantryGroup.add(beam);
+    });
+
+    if (isHeroTier) {
+      const holoRingGeo = trackGeo(new THREE.TorusGeometry(4.4, 0.14, 10, 36));
+      const holoRingMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      gantryHoloRing = new THREE.Mesh(holoRingGeo, holoRingMat);
+      gantryHoloRing.position.set(0, 13.8, 0);
+      gantryGroup.add(gantryHoloRing);
+    }
+  }
+
   group.add(gantryGroup);
 
   // Holographic Speed Arches along circuit (10 sculpted portals with stanchion bases, instanced)
@@ -896,11 +938,12 @@ export function createTrack(
   const archFrameGeo = trackGeo(new THREE.TorusGeometry(halfWidth + 0.65, 0.26, 8, 28, Math.PI));
   const archInnerGeo = trackGeo(new THREE.TorusGeometry(halfWidth + 0.15, 0.11, 6, 28, Math.PI));
   const archFootGeo = trackGeo(new THREE.BoxGeometry(0.9, 1.9, 1.1));
+  const archFinGeo = isHeroTier ? trackGeo(new THREE.BoxGeometry(0.28, 3.4, 1.35)) : null;
   const archFrameMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       emissive: courseSpec.railEmissive,
-      emissiveIntensity: 1.45,
+      emissiveIntensity: isHeroTier ? 1.75 : 1.45,
       metalness: 0.72,
       roughness: 0.24,
     })
@@ -915,6 +958,7 @@ export function createTrack(
   const archFrameInst = new THREE.InstancedMesh(archFrameGeo, archFrameMat, archCount);
   const archInnerInst = new THREE.InstancedMesh(archInnerGeo, gantryGlowMat, archCount);
   const archFootInst = new THREE.InstancedMesh(archFootGeo, archFootMat, archCount * 2);
+  const archFinInst = archFinGeo ? new THREE.InstancedMesh(archFinGeo, gantryGlowMat, archCount * 2) : null;
   const orbitalGrandOuterGeo =
     courseId === 'orbital'
       ? trackGeo(new THREE.TorusGeometry(halfWidth + 2.6, 0.34, 8, 32, Math.PI))
@@ -970,6 +1014,22 @@ export function createTrack(
       .addScaledVector(s.up, 0.9);
     stanchionDummy.updateMatrix();
     archFootInst.setMatrixAt((a - 1) * 2 + 1, stanchionDummy.matrix);
+
+    if (archFinInst) {
+      stanchionDummy.position
+        .copy(s.position)
+        .addScaledVector(s.right, -(halfWidth + 0.95))
+        .addScaledVector(s.up, 5.2);
+      stanchionDummy.updateMatrix();
+      archFinInst.setMatrixAt((a - 1) * 2, stanchionDummy.matrix);
+
+      stanchionDummy.position
+        .copy(s.position)
+        .addScaledVector(s.right, halfWidth + 0.95)
+        .addScaledVector(s.up, 5.2);
+      stanchionDummy.updateMatrix();
+      archFinInst.setMatrixAt((a - 1) * 2 + 1, stanchionDummy.matrix);
+    }
   }
   archFrameInst.instanceMatrix.needsUpdate = true;
   archFrameInst.computeBoundingSphere();
@@ -978,6 +1038,11 @@ export function createTrack(
   archFootInst.instanceMatrix.needsUpdate = true;
   archFootInst.computeBoundingSphere();
   group.add(archFrameInst, archInnerInst, archFootInst);
+  if (archFinInst) {
+    archFinInst.instanceMatrix.needsUpdate = true;
+    archFinInst.computeBoundingSphere();
+    group.add(archFinInst);
+  }
   if (orbitalGrandInst) {
     orbitalGrandInst.instanceMatrix.needsUpdate = true;
     orbitalGrandInst.computeBoundingSphere();
@@ -1220,6 +1285,30 @@ export function createTrack(
   fpHaloInst.computeBoundingSphere();
   group.add(fpInst, fpPylonInst, fpHaloInst);
 
+  if (isUltraPlusTier) {
+    const prismGeo = trackGeo(new THREE.OctahedronGeometry(0.55, 0));
+    prismGeo.scale(1, 1.75, 1);
+    const fpPrismInst = new THREE.InstancedMesh(prismGeo, fpGateMat, floatPadSpecs.length);
+    floatPadSpecs.forEach((spec, fIdx) => {
+      const idx = Math.floor(spec.s * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const s = samples[idx];
+      _basisLeft.copy(s.right).negate();
+      _basisMat.makeBasis(_basisLeft, s.up, s.tangent);
+      const latOffset = spec.lateral * (halfWidth - 2.8);
+      stanchionDummy.quaternion.setFromRotationMatrix(_basisMat);
+      stanchionDummy.scale.set(1, 1, 1);
+      stanchionDummy.position
+        .copy(s.position)
+        .addScaledVector(s.right, latOffset)
+        .addScaledVector(s.up, 2.75);
+      stanchionDummy.updateMatrix();
+      fpPrismInst.setMatrixAt(fIdx, stanchionDummy.matrix);
+    });
+    fpPrismInst.instanceMatrix.needsUpdate = true;
+    fpPrismInst.computeBoundingSphere();
+    group.add(fpPrismInst);
+  }
+
   // Track Support Pylons (skip floating pylons for Sky City so skyway feels suspended in air!)
   const dummy = new THREE.Object3D();
   const FLOOR_Y =
@@ -1299,6 +1388,10 @@ export function createTrack(
   let orbitalSecondaryHalo: THREE.Mesh | null = null;
   let oceanTurbineRotorInst: THREE.InstancedMesh | null = null;
   let oceanTurbineTransforms: TurbineBladeTransform[] = [];
+  let viaductTrafficInst: THREE.InstancedMesh | null = null;
+  let viaductTrafficSpecs: ViaductTrafficSpec[] = [];
+  let earthSphereMesh: THREE.Mesh | null = null;
+  const shaderTimeUniforms: { value: number }[] = [];
 
   const sceneryCtx: SceneryBuildContext = {
     group,
@@ -1307,6 +1400,7 @@ export function createTrack(
     centerZ,
     floorY: FLOOR_Y,
     textures,
+    detailTier,
     trackGeo,
     trackMat,
     animatedReactorRings,
@@ -1319,6 +1413,16 @@ export function createTrack(
     onOceanTurbines: (inst, transforms) => {
       oceanTurbineRotorInst = inst;
       oceanTurbineTransforms = transforms;
+    },
+    onShaderTimeUniform: (u) => {
+      shaderTimeUniforms.push(u);
+    },
+    onViaductTraffic: (inst, specs) => {
+      viaductTrafficInst = inst;
+      viaductTrafficSpecs = specs;
+    },
+    onEarthSphere: (earth) => {
+      earthSphereMesh = earth;
     },
   };
 
@@ -1363,6 +1467,9 @@ export function createTrack(
   if (orbitalMainRing) animatedObjects.add(orbitalMainRing);
   if (orbitalSecondaryHalo) animatedObjects.add(orbitalSecondaryHalo);
   if (oceanTurbineRotorInst) animatedObjects.add(oceanTurbineRotorInst);
+  if (viaductTrafficInst) animatedObjects.add(viaductTrafficInst);
+  if (earthSphereMesh) animatedObjects.add(earthSphereMesh);
+  if (gantryHoloRing) animatedObjects.add(gantryHoloRing);
 
   group.updateMatrixWorld(true);
   group.traverse((obj) => {
@@ -1446,12 +1553,24 @@ export function createTrack(
   };
 
   const update = (dt: number, elapsed: number) => {
+    for (let i = 0; i < shaderTimeUniforms.length; i++) {
+      shaderTimeUniforms[i].value = elapsed;
+    }
+
     // Scroll Boost & Float Pad chevrons forward cleanly without extra draw calls
     textures.boostPadTexture.offset.y =
       (((textures.boostPadTexture.offset.y - dt * 1.85) % 1) + 1) % 1;
     textures.floatPadTexture.offset.y =
       (((textures.floatPadTexture.offset.y - dt * 1.45) % 1) + 1) % 1;
     fpGateMat.opacity = 0.56 + Math.sin(elapsed * 4.2) * 0.22;
+    if (gantryHoloRing) {
+      gantryHoloRing.rotation.z += dt * 0.65;
+      const gScale = 0.96 + Math.sin(elapsed * 2.8) * 0.06;
+      gantryHoloRing.scale.setScalar(gScale);
+    }
+    if (isHeroTier) {
+      gantryGlowMat.emissiveIntensity = 2.15 + Math.sin(elapsed * 4.5) * 0.45;
+    }
 
     if (courseId === 'oceanic') {
       textures.oceanSurfaceTexture.offset.x =
@@ -1479,6 +1598,9 @@ export function createTrack(
       for (const entry of animatedRadarDishes) {
         entry.mesh.rotation.y = Math.sin(elapsed * 0.45 + entry.phase) * 0.55;
       }
+      if (earthSphereMesh) {
+        earthSphereMesh.rotation.y += dt * 0.015;
+      }
     } else if (courseId === 'skycity') {
       textures.skyCloudsTexture.offset.x =
         (((textures.skyCloudsTexture.offset.x + dt * 0.008) % 1) + 1) % 1;
@@ -1494,6 +1616,18 @@ export function createTrack(
       }
       if (orbitalSecondaryHalo) {
         orbitalSecondaryHalo.rotation.z -= dt * 0.05;
+      }
+      if (viaductTrafficInst && viaductTrafficSpecs.length > 0) {
+        const te = _trafficMat.elements;
+        for (let i = 0; i < viaductTrafficSpecs.length; i++) {
+          const sp = viaductTrafficSpecs[i];
+          const offsetZ = (((sp.phase + elapsed * sp.speed) % 60) - 30) * sp.dir;
+          te[12] = sp.x + sp.laneOffset;
+          te[13] = sp.y;
+          te[14] = sp.baseZ + offsetZ;
+          viaductTrafficInst.setMatrixAt(i, _trafficMat);
+        }
+        viaductTrafficInst.instanceMatrix.needsUpdate = true;
       }
     }
   };

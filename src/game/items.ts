@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GeneratedLaneChoice } from '../utils/cardCollection';
 import { ProceduralTextures } from './textures';
 import { TrackData, TrackSample } from './track';
-import { SUB_ITEMS, SubItemType } from './types';
+import { PlayerModelDetail, SUB_ITEMS, SubItemType } from './types';
 
 export const QUIZ_ROW_S: readonly number[] = [0.48, 0.95];
 export const LANE_LATERALS: readonly number[] = [-10.5, -3.5, 3.5, 10.5];
@@ -14,6 +15,10 @@ export interface QuizLaneSlot {
   group: THREE.Group;
   spinner: THREE.Group;
   kindMeshes: Record<SubItemType, THREE.Group>;
+  subSpinners: THREE.Object3D[];
+  pedestalRing: THREE.Mesh | null;
+  pedestalMat: THREE.MeshBasicMaterial | null;
+  portalVeilMat: THREE.ShaderMaterial | null;
   padMat: THREE.MeshBasicMaterial;
   signCanvas: HTMLCanvasElement;
   signCtx: CanvasRenderingContext2D;
@@ -39,6 +44,7 @@ export interface ActiveMissile {
   stunDuration: number;
   ttl: number;
   mesh: THREE.Group;
+  haloMesh?: THREE.Mesh;
 }
 
 export interface ActiveLaser {
@@ -50,6 +56,7 @@ export interface ActiveLaser {
   stunDuration: number;
   ttl: number;
   mesh: THREE.Group;
+  coilMesh?: THREE.Mesh;
 }
 
 export interface ActiveMine {
@@ -77,6 +84,7 @@ export interface ActiveBombStrike {
   stunDuration: number;
   group: THREE.Group;
   reticleMesh: THREE.Mesh;
+  outerReticleMesh?: THREE.Mesh;
   haloMesh: THREE.Mesh;
   beamMesh: THREE.Mesh;
   coreBeamMesh: THREE.Mesh;
@@ -84,6 +92,7 @@ export interface ActiveBombStrike {
 }
 
 export interface ActiveShockwave {
+  active: boolean;
   elapsed: number;
   duration: number;
   maxRadius: number;
@@ -92,15 +101,24 @@ export interface ActiveShockwave {
 }
 
 export interface ActiveHitBurst {
+  active: boolean;
   elapsed: number;
   duration: number;
   maxScale: number;
   group: THREE.Group;
+  sphereMesh: THREE.Mesh;
+  pillarMesh: THREE.Mesh;
   sphereMat: THREE.MeshBasicMaterial;
   pillarMat: THREE.MeshBasicMaterial;
+  sparkPoints?: THREE.Points;
+  sparkGeo?: THREE.BufferGeometry;
+  sparkMat?: THREE.PointsMaterial;
+  sparkPositions?: Float32Array;
+  sparkVels?: Float32Array;
 }
 
 export interface ActiveDashRing {
+  active: boolean;
   elapsed: number;
   duration: number;
   maxRadius: number;
@@ -118,7 +136,11 @@ const _sample: TrackSample = {
   bankAngle: 0,
 };
 const _left = new THREE.Vector3();
+const _orthoUp = new THREE.Vector3();
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _tmpQuat = new THREE.Quaternion();
 const _m4 = new THREE.Matrix4();
+const _colorTmp = new THREE.Color();
 
 function wrapJapaneseText(
   ctx: CanvasRenderingContext2D,
@@ -147,10 +169,27 @@ function wrapJapaneseText(
   return lines;
 }
 
+function mergeNormalizedParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normalized = parts.map((src) => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    for (const key of Object.keys(g.attributes)) {
+      if (key !== 'position' && key !== 'normal' && key !== 'uv') {
+        g.deleteAttribute(key);
+      }
+    }
+    return g;
+  });
+  const merged = mergeGeometries(normalized, false);
+  normalized.forEach((g) => g.dispose());
+  return merged ?? new THREE.BufferGeometry();
+}
+
 export class TrackItemSystem {
   private scene: THREE.Scene;
   private track: TrackData;
   private courseTextures?: ProceduralTextures;
+  private detailTier: PlayerModelDetail;
   public rows: QuizGateRow[] = [];
   public missiles: ActiveMissile[] = [];
   public lasers: ActiveLaser[] = [];
@@ -159,31 +198,42 @@ export class TrackItemSystem {
   public shockwaves: ActiveShockwave[] = [];
   public hitBursts: ActiveHitBurst[] = [];
   public dashRings: ActiveDashRing[] = [];
+  private dashStreaks: ActiveDashRing[] = [];
+  private vfxPoolGroup: THREE.Group;
   private showItems = true;
 
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
   private textures: THREE.Texture[] = [];
+  private portalTimeUniform = { value: 0 };
 
   // Shared hazard geometries & materials
   private missileBodyGeo: THREE.BufferGeometry;
+  private missileFinsGeo: THREE.BufferGeometry | null = null;
   private missileTailGeo: THREE.BufferGeometry;
   private missileMat: THREE.MeshStandardMaterial;
+  private missileMetallicMat: THREE.MeshStandardMaterial;
   private missileGlowMat: THREE.MeshBasicMaterial;
 
   private laserCoreGeo: THREE.BufferGeometry;
   private laserOuterGeo: THREE.BufferGeometry;
+  private laserHelixGeo: THREE.BufferGeometry | null = null;
+  private laserTipConeGeo: THREE.BufferGeometry | null = null;
   private laserCoreMat: THREE.MeshBasicMaterial;
   private laserOuterMat: THREE.MeshBasicMaterial;
 
   private mineCoreGeo: THREE.BufferGeometry;
   private mineSpikeRingGeo: THREE.BufferGeometry;
   private mineOuterRingGeo: THREE.BufferGeometry;
+  private mineDangerZoneGeo: THREE.BufferGeometry | null = null;
   private mineBeaconGeo: THREE.BufferGeometry;
   private mineMat: THREE.MeshStandardMaterial;
+  private mineMetallicMat: THREE.MeshStandardMaterial;
   private mineBeaconMat: THREE.MeshBasicMaterial;
+  private mineDangerZoneMat: THREE.MeshBasicMaterial;
 
   private bombReticleGeo: THREE.BufferGeometry;
+  private bombOuterReticleGeo: THREE.BufferGeometry | null = null;
   private bombHaloGeo: THREE.BufferGeometry;
   private bombBeamGeo: THREE.BufferGeometry;
   private bombCoreBeamGeo: THREE.BufferGeometry;
@@ -195,6 +245,7 @@ export class TrackItemSystem {
 
   private shockwaveGeo: THREE.BufferGeometry;
   private dashRingGeo: THREE.BufferGeometry;
+  private dashStreakGeo: THREE.BufferGeometry | null = null;
   private burstSphereGeo: THREE.BufferGeometry;
   private burstPillarGeo: THREE.BufferGeometry;
 
@@ -202,30 +253,51 @@ export class TrackItemSystem {
     scene: THREE.Scene,
     track: TrackData,
     maxAnisotropy = 4,
-    courseTextures?: ProceduralTextures
+    courseTextures?: ProceduralTextures,
+    detailTier: PlayerModelDetail = 'hero'
   ) {
     this.scene = scene;
     this.track = track;
     this.courseTextures = courseTextures;
+    this.detailTier = detailTier;
+    this.vfxPoolGroup = new THREE.Group();
+    this.scene.add(this.vfxPoolGroup);
+
+    const isHero = detailTier === 'hero';
+    const isUltraPlus = detailTier === 'hero' || detailTier === 'ultra';
+
+    // Shared sleek metallic armor material for sculpted item casings
+    const artifactArmorMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.86,
+        roughness: 0.22,
+      })
+    );
 
     // 1. Boost pickup
-    const boostCoreGeo = this.trackGeo(new THREE.ConeGeometry(0.84, 1.7, 6));
+    const boostCoreGeo = this.trackGeo(new THREE.ConeGeometry(0.84, 1.7, isHero ? 8 : 6));
     boostCoreGeo.rotateX(Math.PI / 2);
-    const boostRingGeo = this.trackGeo(new THREE.TorusGeometry(1.14, 0.13, 8, 22));
+    const boostRingGeo = this.trackGeo(new THREE.TorusGeometry(1.14, 0.13, 8, isHero ? 28 : 22));
+    const boostFinGeo = isUltraPlus ? this.trackGeo(new THREE.BoxGeometry(2.15, 0.08, 0.55)) : null;
     const boostMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xfbbf24,
         emissive: 0xf59e0b,
-        emissiveIntensity: 2.4,
+        emissiveIntensity: isHero ? 2.6 : 2.4,
         metalness: 0.4,
         roughness: 0.2,
       })
     );
 
     // 2. Laser pickup
-    const laserPickBarGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 2.1, 10));
+    const laserPickBarGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 2.1, isHero ? 14 : 10));
     laserPickBarGeo.rotateX(Math.PI / 2);
-    const laserPickRingGeo = this.trackGeo(new THREE.TorusGeometry(0.95, 0.1, 8, 20));
+    const laserPickRingGeo = this.trackGeo(new THREE.TorusGeometry(0.95, 0.1, 8, isHero ? 24 : 20));
+    const laserCasingGeo = isUltraPlus
+      ? this.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.68, 8))
+      : null;
+    if (laserCasingGeo) laserCasingGeo.rotateX(Math.PI / 2);
     const laserPickMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xf87171,
@@ -237,27 +309,28 @@ export class TrackItemSystem {
     );
 
     // 3. Spread Missile pickup
-    const spreadPickConeGeo = this.trackGeo(new THREE.ConeGeometry(0.32, 1.35, 8));
+    const spreadPickConeGeo = this.trackGeo(new THREE.ConeGeometry(0.32, 1.35, isHero ? 10 : 8));
     spreadPickConeGeo.rotateX(Math.PI / 2);
+    const spreadRackGeo = isUltraPlus ? this.trackGeo(new THREE.BoxGeometry(1.45, 0.12, 0.32)) : null;
     const spreadPickMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xfda4af,
         emissive: 0xfb7185,
-        emissiveIntensity: 2.3,
+        emissiveIntensity: 2.35,
         metalness: 0.35,
         roughness: 0.2,
       })
     );
 
     // 4. Leader Bomb pickup
-    const bombPickSphereGeo = this.trackGeo(new THREE.SphereGeometry(0.72, 14, 12));
-    const bombPickRingGeo = this.trackGeo(new THREE.TorusGeometry(1.12, 0.11, 8, 22));
+    const bombPickSphereGeo = this.trackGeo(new THREE.SphereGeometry(0.72, isHero ? 18 : 14, isHero ? 14 : 12));
+    const bombPickRingGeo = this.trackGeo(new THREE.TorusGeometry(1.12, 0.11, 8, isHero ? 26 : 22));
     bombPickRingGeo.rotateX(Math.PI / 2);
     const bombPickMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xfb923c,
         emissive: 0xf97316,
-        emissiveIntensity: 2.4,
+        emissiveIntensity: 2.45,
         metalness: 0.4,
         roughness: 0.2,
       })
@@ -265,13 +338,14 @@ export class TrackItemSystem {
 
     // 5. Mega Mine pickup
     const minePickCoreGeo = this.trackGeo(new THREE.OctahedronGeometry(0.84, 0));
-    const minePickRingGeo = this.trackGeo(new THREE.TorusGeometry(1.18, 0.13, 8, 22));
+    const minePickRingGeo = this.trackGeo(new THREE.TorusGeometry(1.18, 0.13, 8, isHero ? 26 : 22));
     minePickRingGeo.rotateX(Math.PI / 2);
+    const minePickProngGeo = isUltraPlus ? this.trackGeo(new THREE.ConeGeometry(0.14, 0.55, 6)) : null;
     const minePickMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd8b4fe,
         emissive: 0xa855f7,
-        emissiveIntensity: 2.4,
+        emissiveIntensity: 2.45,
         metalness: 0.35,
         roughness: 0.2,
       })
@@ -279,7 +353,7 @@ export class TrackItemSystem {
 
     // 6. Glow Boost pickup
     const glowPickStarGeo = this.trackGeo(new THREE.OctahedronGeometry(0.78, 1));
-    const glowPickRingGeo = this.trackGeo(new THREE.TorusGeometry(1.16, 0.1, 8, 24));
+    const glowPickRingGeo = this.trackGeo(new THREE.TorusGeometry(1.16, 0.1, 8, isHero ? 28 : 24));
     const glowPickMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xfef08a,
@@ -292,20 +366,20 @@ export class TrackItemSystem {
 
     // 7. Hover Glide pickup
     const hoverPickWingGeo = this.trackGeo(new THREE.BoxGeometry(2.1, 0.18, 0.72));
-    const hoverPickRingGeo = this.trackGeo(new THREE.TorusGeometry(1.05, 0.11, 8, 22));
+    const hoverPickRingGeo = this.trackGeo(new THREE.TorusGeometry(1.05, 0.11, 8, isHero ? 26 : 22));
     hoverPickRingGeo.rotateX(Math.PI / 2);
     const hoverPickMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5eead4,
         emissive: 0x14b8a6,
-        emissiveIntensity: 2.3,
+        emissiveIntensity: 2.35,
         metalness: 0.3,
         roughness: 0.2,
       })
     );
 
     // 8. Shield pickup
-    const shieldGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.98, 1));
+    const shieldGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.98, isHero ? 2 : 1));
     const shieldWireMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0x22d3ee,
@@ -317,22 +391,22 @@ export class TrackItemSystem {
       new THREE.MeshStandardMaterial({
         color: 0x22d3ee,
         emissive: 0x06b6d4,
-        emissiveIntensity: 2.1,
+        emissiveIntensity: 2.2,
         metalness: 0.3,
         roughness: 0.2,
       })
     );
 
     // 9. EMP pickup
-    const empSphereGeo = this.trackGeo(new THREE.SphereGeometry(0.54, 12, 12));
-    const empRingGeoA = this.trackGeo(new THREE.TorusGeometry(1.06, 0.09, 8, 22));
-    const empRingGeoB = this.trackGeo(new THREE.TorusGeometry(1.06, 0.09, 8, 22));
+    const empSphereGeo = this.trackGeo(new THREE.SphereGeometry(0.54, isHero ? 16 : 12, isHero ? 16 : 12));
+    const empRingGeoA = this.trackGeo(new THREE.TorusGeometry(1.06, 0.09, 8, isHero ? 26 : 22));
+    const empRingGeoB = this.trackGeo(new THREE.TorusGeometry(1.06, 0.09, 8, isHero ? 26 : 22));
     empRingGeoB.rotateY(Math.PI / 2);
     const empMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x7dd3fc,
         emissive: 0x38bdf8,
-        emissiveIntensity: 2.3,
+        emissiveIntensity: 2.4,
         metalness: 0.3,
         roughness: 0.18,
       })
@@ -346,19 +420,22 @@ export class TrackItemSystem {
     approachStripGeo.rotateX(-Math.PI / 2);
     approachStripGeo.rotateY(Math.PI);
 
-    // Overhead signboard plane + side holographic portal struts
+    const pedestalRingGeo = isUltraPlus
+      ? this.trackGeo(new THREE.TorusGeometry(1.75, 0.09, 8, 28))
+      : null;
+    if (pedestalRingGeo) pedestalRingGeo.rotateX(Math.PI / 2);
+
+    const portalVeilGeo = isHero ? this.trackGeo(new THREE.PlaneGeometry(6.1, 4.45)) : null;
+
+    // Overhead signboard plane + sculpted portal frame
     const signGeo = this.trackGeo(new THREE.PlaneGeometry(6.4, 2.5));
-    const strutGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 4.9, 0.22));
-    const strutBaseGeo = this.trackGeo(new THREE.BoxGeometry(0.46, 0.34, 0.48));
-    const strutNeonGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 4.5, 0.08));
-    const topCrossbarGeo = this.trackGeo(new THREE.BoxGeometry(6.6, 0.14, 0.22));
     const strutMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x162235,
         emissive: 0x0ea5e9,
-        emissiveIntensity: 0.45,
-        metalness: 0.78,
-        roughness: 0.28,
+        emissiveIntensity: isHero ? 0.65 : 0.45,
+        metalness: 0.82,
+        roughness: 0.24,
       })
     );
     const strutNeonMat = this.trackMat(
@@ -367,11 +444,100 @@ export class TrackItemSystem {
       })
     );
 
+    let mergedPortalSolidGeo: THREE.BufferGeometry | null = null;
+    let mergedPortalNeonGeo: THREE.BufferGeometry | null = null;
+    if (isUltraPlus) {
+      const solidParts: THREE.BufferGeometry[] = [];
+      const neonParts: THREE.BufferGeometry[] = [];
+
+      const plinth = new THREE.BoxGeometry(0.62, 0.45, 0.72);
+      const colLower = new THREE.BoxGeometry(0.28, 3.2, 0.34);
+      const colUpper = new THREE.BoxGeometry(0.24, 1.85, 0.28);
+      const crossBeam = new THREE.BoxGeometry(6.7, 0.22, 0.34);
+      const upperHood = new THREE.BoxGeometry(6.85, 0.14, 0.48);
+      const gusset = new THREE.BoxGeometry(0.18, 0.85, 0.26);
+      const neonCol = new THREE.BoxGeometry(0.08, 4.5, 0.12);
+      const neonTop = new THREE.BoxGeometry(6.2, 0.07, 0.12);
+
+      [-3.24, 3.24].forEach((px) => {
+        const pL = plinth.clone();
+        pL.translate(px, 0.225, 0);
+        solidParts.push(pL);
+
+        const c1 = colLower.clone();
+        c1.translate(px, 1.85, 0);
+        solidParts.push(c1);
+
+        const c2 = colUpper.clone();
+        c2.rotateZ(px > 0 ? 0.08 : -0.08);
+        c2.translate(px - (px > 0 ? 0.06 : -0.06), 4.18, 0);
+        solidParts.push(c2);
+
+        const gs = gusset.clone();
+        gs.rotateZ(px > 0 ? 0.68 : -0.68);
+        gs.translate(px - (px > 0 ? 0.32 : -0.32), 4.66, 0);
+        solidParts.push(gs);
+
+        const nc = neonCol.clone();
+        nc.translate(px - (px > 0 ? 0.15 : -0.15), 2.5, 0);
+        neonParts.push(nc);
+      });
+
+      const cb = crossBeam.clone();
+      cb.translate(0, 4.95, 0.06);
+      solidParts.push(cb);
+      const uh = upperHood.clone();
+      uh.translate(0, 5.14, 0.02);
+      solidParts.push(uh);
+      const nt = neonTop.clone();
+      nt.translate(0, 4.82, -0.06);
+      neonParts.push(nt);
+
+      plinth.dispose();
+      colLower.dispose();
+      colUpper.dispose();
+      crossBeam.dispose();
+      upperHood.dispose();
+      gusset.dispose();
+      neonCol.dispose();
+      neonTop.dispose();
+
+      mergedPortalSolidGeo = this.trackGeo(mergeNormalizedParts(solidParts));
+      mergedPortalNeonGeo = this.trackGeo(mergeNormalizedParts(neonParts));
+      solidParts.forEach((g) => g.dispose());
+      neonParts.forEach((g) => g.dispose());
+    }
+
+    const strutGeo = !isUltraPlus ? this.trackGeo(new THREE.BoxGeometry(0.18, 4.9, 0.22)) : null;
+    const strutBaseGeo = !isUltraPlus ? this.trackGeo(new THREE.BoxGeometry(0.46, 0.34, 0.48)) : null;
+    const strutNeonGeo = !isUltraPlus ? this.trackGeo(new THREE.BoxGeometry(0.06, 4.5, 0.08)) : null;
+    const topCrossbarGeo = !isUltraPlus ? this.trackGeo(new THREE.BoxGeometry(6.6, 0.14, 0.22)) : null;
+
     // Active hazard shared geometries/materials
-    this.missileBodyGeo = this.trackGeo(new THREE.ConeGeometry(0.48, 2.2, 10));
+    this.missileBodyGeo = this.trackGeo(new THREE.ConeGeometry(0.48, 2.2, isHero ? 14 : 10));
     this.missileBodyGeo.rotateX(Math.PI / 2);
-    this.missileTailGeo = this.trackGeo(new THREE.ConeGeometry(0.38, 1.8, 10));
+    this.missileTailGeo = this.trackGeo(new THREE.ConeGeometry(0.38, isHero ? 2.35 : 1.8, 10));
     this.missileTailGeo.rotateX(-Math.PI / 2);
+    if (isUltraPlus) {
+      const mCollar = new THREE.CylinderGeometry(0.44, 0.46, 0.72, 10);
+      mCollar.rotateX(Math.PI / 2);
+      const mFin = new THREE.BoxGeometry(0.08, 0.95, 0.68);
+      const mFinH = new THREE.BoxGeometry(0.95, 0.08, 0.68);
+      const finParts: THREE.BufferGeometry[] = [];
+      mCollar.translate(0, 0, -0.58);
+      finParts.push(mCollar);
+      const f1 = mFin.clone();
+      f1.translate(0, 0, -0.72);
+      const f2 = mFinH.clone();
+      f2.translate(0, 0, -0.72);
+      finParts.push(f1, f2);
+      this.missileFinsGeo = this.trackGeo(mergeNormalizedParts(finParts));
+      mCollar.dispose();
+      mFin.dispose();
+      mFinH.dispose();
+      f1.dispose();
+      f2.dispose();
+    }
     this.missileMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xfb7185,
@@ -380,11 +546,20 @@ export class TrackItemSystem {
         roughness: 0.18,
       })
     );
+    this.missileMetallicMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        emissive: 0x4c0519,
+        emissiveIntensity: 0.85,
+        metalness: 0.85,
+        roughness: 0.24,
+      })
+    );
     this.missileGlowMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xfde047,
         transparent: true,
-        opacity: 0.8,
+        opacity: 0.85,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -394,11 +569,21 @@ export class TrackItemSystem {
     this.laserCoreGeo.rotateX(Math.PI / 2);
     this.laserOuterGeo = this.trackGeo(new THREE.CylinderGeometry(0.85, 0.85, 24, 12));
     this.laserOuterGeo.rotateX(Math.PI / 2);
-    this.laserCoreMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-      })
-    );
+    if (isUltraPlus) {
+      const helixPts: THREE.Vector3[] = [];
+      const turns = 4;
+      const segs = 40;
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const ang = t * Math.PI * 2 * turns;
+        helixPts.push(new THREE.Vector3(Math.cos(ang) * 0.64, Math.sin(ang) * 0.64, (t - 0.5) * 23));
+      }
+      const helixCurve = new THREE.CatmullRomCurve3(helixPts);
+      this.laserHelixGeo = this.trackGeo(new THREE.TubeGeometry(helixCurve, 44, 0.09, 6, false));
+      this.laserTipConeGeo = this.trackGeo(new THREE.ConeGeometry(1.1, 3.2, 14, 1, true));
+      this.laserTipConeGeo.rotateX(-Math.PI / 2);
+    }
+    this.laserCoreMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff }));
     this.laserOuterMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xff2244,
@@ -410,18 +595,58 @@ export class TrackItemSystem {
     );
 
     // Oversized, bright, unmistakable Mega Shock Mine
-    this.mineCoreGeo = this.trackGeo(new THREE.IcosahedronGeometry(1.15, 0));
+    if (isUltraPlus) {
+      const coreIco = new THREE.IcosahedronGeometry(1.12, 0);
+      const spikeCone = new THREE.ConeGeometry(0.22, 0.88, 6);
+      const mParts: THREE.BufferGeometry[] = [coreIco];
+      const dirs: [number, number, number, number, number, number][] = [
+        [0, 1.32, 0, 0, 0, 0],
+        [0, -1.32, 0, Math.PI, 0, 0],
+        [1.32, 0, 0, 0, 0, -Math.PI / 2],
+        [-1.32, 0, 0, 0, 0, Math.PI / 2],
+        [0, 0, 1.32, Math.PI / 2, 0, 0],
+        [0, 0, -1.32, -Math.PI / 2, 0, 0],
+      ];
+      const spClones: THREE.BufferGeometry[] = [];
+      for (const [px, py, pz, rx, ry, rz] of dirs) {
+        const sp = spikeCone.clone();
+        sp.rotateX(rx);
+        sp.rotateY(ry);
+        sp.rotateZ(rz);
+        sp.translate(px, py, pz);
+        mParts.push(sp);
+        spClones.push(sp);
+      }
+      this.mineCoreGeo = this.trackGeo(mergeNormalizedParts(mParts));
+      coreIco.dispose();
+      spikeCone.dispose();
+      spClones.forEach((g) => g.dispose());
+
+      this.mineDangerZoneGeo = this.trackGeo(new THREE.RingGeometry(2.2, 2.75, 28));
+      this.mineDangerZoneGeo.rotateX(-Math.PI / 2);
+    } else {
+      this.mineCoreGeo = this.trackGeo(new THREE.IcosahedronGeometry(1.15, 0));
+    }
     this.mineSpikeRingGeo = this.trackGeo(new THREE.TorusGeometry(1.65, 0.18, 10, 24));
     this.mineSpikeRingGeo.rotateX(Math.PI / 2);
     this.mineOuterRingGeo = this.trackGeo(new THREE.TorusGeometry(2.1, 0.11, 8, 28));
     this.mineOuterRingGeo.rotateX(Math.PI / 2);
-    this.mineBeaconGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 1.2, 4.6, 14, 1, true));
+    this.mineBeaconGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 1.2, isHero ? 6.2 : 4.6, 14, 1, true));
     this.mineMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xc084fc,
         emissive: 0xa855f7,
         emissiveIntensity: 2.8,
         roughness: 0.2,
+      })
+    );
+    this.mineMetallicMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b0764,
+        emissive: 0x7e22ce,
+        emissiveIntensity: 1.1,
+        metalness: 0.8,
+        roughness: 0.24,
       })
     );
     this.mineBeaconMat = this.trackMat(
@@ -434,10 +659,24 @@ export class TrackItemSystem {
         depthWrite: false,
       })
     );
+    this.mineDangerZoneMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xd946ef,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
 
     // Orbital 1st-Place SatelliteLaser geometries/materials
     this.bombReticleGeo = this.trackGeo(new THREE.RingGeometry(1.9, 2.75, 32));
     this.bombReticleGeo.rotateX(-Math.PI / 2);
+    if (isUltraPlus) {
+      this.bombOuterReticleGeo = this.trackGeo(new THREE.RingGeometry(3.2, 3.65, 32));
+      this.bombOuterReticleGeo.rotateX(-Math.PI / 2);
+    }
     this.bombHaloGeo = this.trackGeo(new THREE.TorusGeometry(2.6, 0.14, 10, 32));
     this.bombHaloGeo.rotateX(Math.PI / 2);
     this.bombBeamGeo = this.trackGeo(new THREE.CylinderGeometry(0.85, 2.4, 85, 18, 1, true));
@@ -483,11 +722,161 @@ export class TrackItemSystem {
       })
     );
 
-    this.shockwaveGeo = this.trackGeo(new THREE.TorusGeometry(1, 0.16, 10, 32));
+    this.shockwaveGeo = this.trackGeo(new THREE.TorusGeometry(1, 0.16, 8, 28));
     this.shockwaveGeo.rotateX(Math.PI / 2);
-    this.dashRingGeo = this.trackGeo(new THREE.TorusGeometry(1, 0.085, 8, 28));
-    this.burstSphereGeo = this.trackGeo(new THREE.SphereGeometry(1, 16, 12));
-    this.burstPillarGeo = this.trackGeo(new THREE.CylinderGeometry(0.35, 1.35, 14, 14, 1, true));
+    this.dashRingGeo = this.trackGeo(new THREE.TorusGeometry(1, 0.085, 8, 24));
+    if (isUltraPlus) {
+      this.dashStreakGeo = this.trackGeo(new THREE.ConeGeometry(0.18, 6.2, 8));
+      this.dashStreakGeo.rotateX(Math.PI / 2);
+    }
+    this.burstSphereGeo = this.trackGeo(new THREE.SphereGeometry(1, 14, 10));
+    this.burstPillarGeo = this.trackGeo(new THREE.CylinderGeometry(0.35, 1.35, 14, 12, 1, true));
+
+    // Pre-allocate zero-GC VFX object pools so turbo/gate/hit bursts never allocate or link shaders mid-race
+    for (let i = 0; i < 14; i++) {
+      const mat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const mesh = new THREE.Mesh(this.shockwaveGeo, mat);
+      mesh.visible = false;
+      this.vfxPoolGroup.add(mesh);
+      this.shockwaves.push({
+        active: false,
+        elapsed: 0,
+        duration: 0.5,
+        maxRadius: 12,
+        mesh,
+        material: mat,
+      });
+    }
+
+    for (let i = 0; i < 16; i++) {
+      const mat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const mesh = new THREE.Mesh(this.dashRingGeo, mat);
+      mesh.visible = false;
+      this.vfxPoolGroup.add(mesh);
+      this.dashRings.push({
+        active: false,
+        elapsed: 0,
+        duration: 0.45,
+        maxRadius: 5,
+        mesh,
+        material: mat,
+      });
+    }
+
+    if (this.dashStreakGeo) {
+      for (let i = 0; i < 10; i++) {
+        const sMat = this.trackMat(
+          new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.85,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        const sMesh = new THREE.Mesh(this.dashStreakGeo, sMat);
+        sMesh.visible = false;
+        this.vfxPoolGroup.add(sMesh);
+        this.dashStreaks.push({
+          active: false,
+          elapsed: 0,
+          duration: 0.4,
+          maxRadius: 1.5,
+          mesh: sMesh,
+          material: sMat,
+        });
+      }
+    }
+
+    const sparkCount = isHero ? 26 : 16;
+    for (let i = 0; i < 6; i++) {
+      const group = new THREE.Group();
+      group.visible = false;
+      const sphereMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.88,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const pillarMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const sphereMesh = new THREE.Mesh(this.burstSphereGeo, sphereMat);
+      const pillarMesh = new THREE.Mesh(this.burstPillarGeo, pillarMat);
+      pillarMesh.position.y = 6.5;
+      group.add(sphereMesh, pillarMesh);
+
+      let sparkPoints: THREE.Points | undefined;
+      let sparkGeo: THREE.BufferGeometry | undefined;
+      let sparkMat: THREE.PointsMaterial | undefined;
+      let sparkPositions: Float32Array | undefined;
+      let sparkVels: Float32Array | undefined;
+
+      if (this.detailTier !== 'standard') {
+        sparkPositions = new Float32Array(sparkCount * 3);
+        sparkVels = new Float32Array(sparkCount * 3);
+        sparkGeo = this.trackGeo(new THREE.BufferGeometry());
+        sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
+        sparkMat = this.trackMat(
+          new THREE.PointsMaterial({
+            map: this.courseTextures?.particleGlow ?? null,
+            color: 0xffffff,
+            size: isHero ? 2.1 : 1.55,
+            transparent: true,
+            opacity: 0.95,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+        sparkPoints.frustumCulled = false;
+        group.add(sparkPoints);
+      }
+
+      this.vfxPoolGroup.add(group);
+      this.hitBursts.push({
+        active: false,
+        elapsed: 0,
+        duration: 0.52,
+        maxScale: 5.2,
+        group,
+        sphereMesh,
+        pillarMesh,
+        sphereMat,
+        pillarMat,
+        sparkPoints,
+        sparkGeo,
+        sparkMat,
+        sparkPositions,
+        sparkVels,
+      });
+    }
 
     const allKinds: SubItemType[] = [
       'boost',
@@ -500,6 +889,24 @@ export class TrackItemSystem {
       'shield',
       'emp',
     ];
+
+    const signWidth = isUltraPlus ? 640 : 512;
+    const signHeight = isUltraPlus ? 280 : 224;
+
+    const approachMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: courseTextures?.approachRunwayTexture ?? null,
+        color: courseTextures ? 0x7dd3fc : 0x0ea5e9,
+        transparent: true,
+        opacity: courseTextures ? (isHero ? 0.68 : 0.58) : 0.14,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
 
     QUIZ_ROW_S.forEach((rowS, rowIndex) => {
       this.track.sampleAtS(rowS, _sample);
@@ -515,20 +922,45 @@ export class TrackItemSystem {
         spinner.scale.setScalar(2.05);
         group.add(spinner);
 
+        const subSpinners: THREE.Object3D[] = [];
         const kindMeshes = {} as Record<SubItemType, THREE.Group>;
         for (const k of allKinds) {
           const subGroup = new THREE.Group();
           if (k === 'boost') {
             subGroup.add(new THREE.Mesh(boostCoreGeo, boostMat));
-            subGroup.add(new THREE.Mesh(boostRingGeo, boostMat));
+            const r1 = new THREE.Mesh(boostRingGeo, boostMat);
+            subGroup.add(r1);
+            if (boostFinGeo) {
+              const fin = new THREE.Mesh(boostFinGeo, artifactArmorMat);
+              subGroup.add(fin);
+              const r2 = new THREE.Mesh(boostRingGeo, boostMat);
+              r2.scale.setScalar(0.78);
+              r2.rotation.y = Math.PI / 3;
+              subGroup.add(r2);
+              subSpinners.push(r2);
+            }
           } else if (k === 'laser') {
             subGroup.add(new THREE.Mesh(laserPickBarGeo, laserPickMat));
+            if (laserCasingGeo) {
+              subGroup.add(new THREE.Mesh(laserCasingGeo, artifactArmorMat));
+            }
             const r1 = new THREE.Mesh(laserPickRingGeo, laserPickMat);
             r1.position.z = 0.45;
             const r2 = new THREE.Mesh(laserPickRingGeo, laserPickMat);
             r2.position.z = -0.45;
             subGroup.add(r1, r2);
+            if (isHero) {
+              const r3 = new THREE.Mesh(laserPickRingGeo, laserPickMat);
+              r3.scale.setScalar(0.75);
+              subGroup.add(r3);
+              subSpinners.push(r1, r2);
+            }
           } else if (k === 'spread_missile') {
+            if (spreadRackGeo) {
+              const rack = new THREE.Mesh(spreadRackGeo, artifactArmorMat);
+              rack.position.z = -0.2;
+              subGroup.add(rack);
+            }
             [-0.55, 0, 0.55].forEach((ox, idx) => {
               const c = new THREE.Mesh(spreadPickConeGeo, spreadPickMat);
               c.position.set(ox, 0, idx === 1 ? 0.2 : -0.1);
@@ -537,10 +969,34 @@ export class TrackItemSystem {
             });
           } else if (k === 'leader_bomb') {
             subGroup.add(new THREE.Mesh(bombPickSphereGeo, bombPickMat));
-            subGroup.add(new THREE.Mesh(bombPickRingGeo, bombPickMat));
+            const r1 = new THREE.Mesh(bombPickRingGeo, bombPickMat);
+            subGroup.add(r1);
+            if (isUltraPlus) {
+              const r2 = new THREE.Mesh(bombPickRingGeo, artifactArmorMat);
+              r2.scale.setScalar(0.86);
+              r2.rotation.z = Math.PI / 3;
+              subGroup.add(r2);
+              subSpinners.push(r2);
+            }
           } else if (k === 'mine') {
             subGroup.add(new THREE.Mesh(minePickCoreGeo, minePickMat));
-            subGroup.add(new THREE.Mesh(minePickRingGeo, minePickMat));
+            const ring = new THREE.Mesh(minePickRingGeo, minePickMat);
+            subGroup.add(ring);
+            if (minePickProngGeo) {
+              const prongs = [
+                [0, 0.95, 0, 0, 0],
+                [0, -0.95, 0, Math.PI, 0],
+                [0.95, 0, 0, 0, -Math.PI / 2],
+                [-0.95, 0, 0, 0, Math.PI / 2],
+              ];
+              for (const [px, py, pz, rx, rz] of prongs) {
+                const p = new THREE.Mesh(minePickProngGeo, artifactArmorMat);
+                p.position.set(px, py, pz);
+                p.rotation.set(rx, 0, rz);
+                subGroup.add(p);
+              }
+              subSpinners.push(ring);
+            }
           } else if (k === 'glow_boost') {
             subGroup.add(new THREE.Mesh(glowPickStarGeo, glowPickMat));
             const r1 = new THREE.Mesh(glowPickRingGeo, glowPickMat);
@@ -548,18 +1004,42 @@ export class TrackItemSystem {
             const r2 = new THREE.Mesh(glowPickRingGeo, glowPickMat);
             r2.rotation.y = Math.PI / 3;
             subGroup.add(r1, r2);
+            if (isUltraPlus) subSpinners.push(r1, r2);
           } else if (k === 'hover_glide') {
-            subGroup.add(new THREE.Mesh(hoverPickWingGeo, hoverPickMat));
+            subGroup.add(new THREE.Mesh(hoverPickWingGeo, artifactArmorMat));
             const r = new THREE.Mesh(hoverPickRingGeo, hoverPickMat);
             r.position.y = -0.35;
             subGroup.add(r);
+            if (isUltraPlus) {
+              const r2 = new THREE.Mesh(hoverPickRingGeo, hoverPickMat);
+              r2.position.y = -0.6;
+              r2.scale.setScalar(0.75);
+              subGroup.add(r2);
+              subSpinners.push(r2);
+            }
           } else if (k === 'shield') {
             subGroup.add(new THREE.Mesh(shieldCoreGeo, shieldMat));
-            subGroup.add(new THREE.Mesh(shieldGeo, shieldWireMat));
+            const dome = new THREE.Mesh(shieldGeo, shieldWireMat);
+            subGroup.add(dome);
+            if (isUltraPlus) {
+              const collar = new THREE.Mesh(empRingGeoA, artifactArmorMat);
+              collar.rotation.x = Math.PI / 2;
+              collar.scale.setScalar(1.02);
+              subGroup.add(collar);
+              subSpinners.push(dome);
+            }
           } else {
             subGroup.add(new THREE.Mesh(empSphereGeo, empMat));
-            subGroup.add(new THREE.Mesh(empRingGeoA, empMat));
-            subGroup.add(new THREE.Mesh(empRingGeoB, empMat));
+            const r1 = new THREE.Mesh(empRingGeoA, empMat);
+            const r2 = new THREE.Mesh(empRingGeoB, empMat);
+            subGroup.add(r1, r2);
+            if (isUltraPlus) {
+              const r3 = new THREE.Mesh(empRingGeoA, artifactArmorMat);
+              r3.rotation.x = Math.PI / 3;
+              r3.scale.setScalar(0.84);
+              subGroup.add(r3);
+              subSpinners.push(r1, r2);
+            }
           }
           subGroup.visible = k === 'boost';
           spinner.add(subGroup);
@@ -571,7 +1051,7 @@ export class TrackItemSystem {
             map: courseTextures?.gatePadTexture ?? null,
             color: 0x06b6d4,
             transparent: true,
-            opacity: courseTextures ? 0.65 : 0.42,
+            opacity: courseTextures ? (isHero ? 0.78 : 0.65) : 0.42,
             side: THREE.DoubleSide,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
@@ -584,28 +1064,73 @@ export class TrackItemSystem {
         padMesh.position.y = 0.05;
         group.add(padMesh);
 
-        const approachMat = this.trackMat(
-          new THREE.MeshBasicMaterial({
-            map: courseTextures?.approachRunwayTexture ?? null,
-            color: courseTextures ? 0x7dd3fc : 0x0ea5e9,
-            transparent: true,
-            opacity: courseTextures ? 0.58 : 0.14,
-            side: THREE.DoubleSide,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
-          })
-        );
+        let pedestalRing: THREE.Mesh | null = null;
+        let pedestalMat: THREE.MeshBasicMaterial | null = null;
+        if (pedestalRingGeo) {
+          pedestalMat = this.trackMat(
+            new THREE.MeshBasicMaterial({
+              color: 0x22d3ee,
+              transparent: true,
+              opacity: isHero ? 0.85 : 0.65,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          );
+          pedestalRing = new THREE.Mesh(pedestalRingGeo, pedestalMat);
+          pedestalRing.position.y = 0.24;
+          group.add(pedestalRing);
+        }
+
+        let portalVeilMat: THREE.ShaderMaterial | null = null;
+        if (portalVeilGeo) {
+          portalVeilMat = this.trackMat(
+            new THREE.ShaderMaterial({
+              uniforms: {
+                uTime: this.portalTimeUniform,
+                uColor: { value: new THREE.Color(0x06b6d4) },
+              },
+              vertexShader: /* glsl */ `
+                varying vec2 vUv;
+                void main() {
+                  vUv = uv;
+                  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+              `,
+              fragmentShader: /* glsl */ `
+                uniform float uTime;
+                uniform vec3 uColor;
+                varying vec2 vUv;
+                void main() {
+                  float edgeX = pow(abs(vUv.x - 0.5) * 2.0, 2.8);
+                  float edgeY = pow(abs(vUv.y - 0.5) * 2.0, 3.0);
+                  float scan = 0.5 + 0.5 * sin(vUv.y * 46.0 - uTime * 5.2);
+                  float grid = 0.5 + 0.5 * sin(vUv.x * 22.0);
+                  float pulse = 0.10 + 0.10 * scan * grid;
+                  float frameGlow = max(edgeX, edgeY) * 0.34;
+                  float alpha = (pulse + frameGlow) * (1.0 - smoothstep(0.92, 1.0, edgeY));
+                  gl_FragColor = vec4(uColor * 1.25, clamp(alpha, 0.0, 0.42));
+                }
+              `,
+              transparent: true,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+              side: THREE.FrontSide,
+            })
+          );
+          const veilMesh = new THREE.Mesh(portalVeilGeo, portalVeilMat);
+          veilMesh.position.set(0, 2.38, 0);
+          veilMesh.rotation.y = Math.PI;
+          group.add(veilMesh);
+        }
+
         const approachMesh = new THREE.Mesh(approachStripGeo, approachMat);
         approachMesh.position.set(0, 0.04, -20);
         group.add(approachMesh);
 
         // Overhead holographic lane signboard facing approaching player (-tangent)
         const signCanvas = document.createElement('canvas');
-        signCanvas.width = 512;
-        signCanvas.height = 224;
+        signCanvas.width = signWidth;
+        signCanvas.height = signHeight;
         const signCtx = signCanvas.getContext('2d')!;
         const signTexture = new THREE.CanvasTexture(signCanvas);
         signTexture.colorSpace = THREE.SRGBColorSpace;
@@ -624,21 +1149,26 @@ export class TrackItemSystem {
         signMesh.rotation.y = Math.PI;
         group.add(signMesh);
 
-        const leftStrut = new THREE.Mesh(strutGeo, strutMat);
-        leftStrut.position.set(3.22, 2.45, 0);
-        const rightStrut = new THREE.Mesh(strutGeo, strutMat);
-        rightStrut.position.set(-3.22, 2.45, 0);
-        const leftBoot = new THREE.Mesh(strutBaseGeo, strutMat);
-        leftBoot.position.set(3.22, 0.17, 0);
-        const rightBoot = new THREE.Mesh(strutBaseGeo, strutMat);
-        rightBoot.position.set(-3.22, 0.17, 0);
-        const leftNeon = new THREE.Mesh(strutNeonGeo, strutNeonMat);
-        leftNeon.position.set(3.11, 2.45, 0);
-        const rightNeon = new THREE.Mesh(strutNeonGeo, strutNeonMat);
-        rightNeon.position.set(-3.11, 2.45, 0);
-        const topCrossbar = new THREE.Mesh(topCrossbarGeo, strutMat);
-        topCrossbar.position.set(0, 4.92, 0.08);
-        group.add(leftStrut, rightStrut, leftBoot, rightBoot, leftNeon, rightNeon, topCrossbar);
+        if (mergedPortalSolidGeo && mergedPortalNeonGeo) {
+          group.add(new THREE.Mesh(mergedPortalSolidGeo, strutMat));
+          group.add(new THREE.Mesh(mergedPortalNeonGeo, strutNeonMat));
+        } else if (strutGeo && strutBaseGeo && strutNeonGeo && topCrossbarGeo) {
+          const leftStrut = new THREE.Mesh(strutGeo, strutMat);
+          leftStrut.position.set(3.22, 2.45, 0);
+          const rightStrut = new THREE.Mesh(strutGeo, strutMat);
+          rightStrut.position.set(-3.22, 2.45, 0);
+          const leftBoot = new THREE.Mesh(strutBaseGeo, strutMat);
+          leftBoot.position.set(3.22, 0.17, 0);
+          const rightBoot = new THREE.Mesh(strutBaseGeo, strutMat);
+          rightBoot.position.set(-3.22, 0.17, 0);
+          const leftNeon = new THREE.Mesh(strutNeonGeo, strutNeonMat);
+          leftNeon.position.set(3.11, 2.45, 0);
+          const rightNeon = new THREE.Mesh(strutNeonGeo, strutNeonMat);
+          rightNeon.position.set(-3.11, 2.45, 0);
+          const topCrossbar = new THREE.Mesh(topCrossbarGeo, strutMat);
+          topCrossbar.position.set(0, 4.92, 0.08);
+          group.add(leftStrut, rightStrut, leftBoot, rightBoot, leftNeon, rightNeon, topCrossbar);
+        }
 
         group.quaternion.setFromRotationMatrix(rowBasis);
         group.position.copy(_sample.position).addScaledVector(_sample.right, lat);
@@ -651,6 +1181,10 @@ export class TrackItemSystem {
           group,
           spinner,
           kindMeshes,
+          subSpinners,
+          pedestalRing,
+          pedestalMat,
+          portalVeilMat,
           padMat,
           signCanvas,
           signCtx,
@@ -680,24 +1214,34 @@ export class TrackItemSystem {
     const ctx = slot.signCtx;
     const w = slot.signCanvas.width;
     const h = slot.signCanvas.height;
+    const sx = w / 512;
 
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    ctx.scale(sx, sx);
+
+    const vw = 512;
+    const vh = 224;
 
     // Dark translucent holographic backing
-    ctx.fillStyle = 'rgba(5, 9, 18, 0.93)';
-    ctx.fillRect(4, 4, w - 8, h - 8);
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, vh);
+    bgGrad.addColorStop(0, 'rgba(6, 12, 24, 0.96)');
+    bgGrad.addColorStop(1, 'rgba(4, 8, 16, 0.92)');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(4, 4, vw - 8, vh - 8);
 
     // Subtle HUD scanlines
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.04)';
-    for (let sy = 56; sy < h - 10; sy += 8) {
-      ctx.fillRect(10, sy, w - 20, 2);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.045)';
+    for (let sy = 56; sy < vh - 10; sy += 8) {
+      ctx.fillRect(10, sy, vw - 20, 2);
     }
 
     const accent =
       this.showItems && revealed && choice ? SUB_ITEMS[choice.itemKind].accentHex : '#06B6D4';
     ctx.strokeStyle = accent;
     ctx.lineWidth = 4;
-    ctx.strokeRect(7, 7, w - 14, h - 14);
+    ctx.strokeRect(7, 7, vw - 14, vh - 14);
 
     // Corner HUD bracket accents
     ctx.fillStyle = accent;
@@ -705,18 +1249,18 @@ export class TrackItemSystem {
     const bThick = 7;
     ctx.fillRect(4, 4, bLen, bThick);
     ctx.fillRect(4, 4, bThick, bLen);
-    ctx.fillRect(w - 4 - bLen, 4, bLen, bThick);
-    ctx.fillRect(w - 4 - bThick, 4, bThick, bLen);
-    ctx.fillRect(4, h - 4 - bThick, bLen, bThick);
-    ctx.fillRect(4, h - 4 - bLen, bThick, bLen);
-    ctx.fillRect(w - 4 - bLen, h - 4 - bThick, bLen, bThick);
-    ctx.fillRect(w - 4 - bThick, h - 4 - bLen, bThick, bLen);
+    ctx.fillRect(vw - 4 - bLen, 4, bLen, bThick);
+    ctx.fillRect(vw - 4 - bThick, 4, bThick, bLen);
+    ctx.fillRect(4, vh - 4 - bThick, bLen, bThick);
+    ctx.fillRect(4, vh - 4 - bLen, bThick, bLen);
+    ctx.fillRect(vw - 4 - bLen, vh - 4 - bThick, bLen, bThick);
+    ctx.fillRect(vw - 4 - bThick, vh - 4 - bLen, bThick, bLen);
 
     // Header band + glowing divider
     ctx.fillStyle = 'rgba(15, 23, 42, 0.96)';
-    ctx.fillRect(10, 10, w - 20, 44);
+    ctx.fillRect(10, 10, vw - 20, 44);
     ctx.fillStyle = accent;
-    ctx.fillRect(10, 53, w - 20, 2);
+    ctx.fillRect(10, 53, vw - 20, 2);
 
     ctx.font = 'bold 26px "Chakra Petch", "Noto Sans JP", sans-serif';
     ctx.textBaseline = 'middle';
@@ -728,29 +1272,34 @@ export class TrackItemSystem {
     ctx.fillStyle = accent;
     const itemLabel =
       this.showItems && revealed && choice ? SUB_ITEMS[choice.itemKind].shortLabel : 'QUIZ GATE';
-    ctx.fillText(itemLabel, w - 24, 32);
+    ctx.fillText(itemLabel, vw - 24, 32);
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#F8FAFC';
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 10;
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.85)';
+    ctx.lineWidth = 6;
+    ctx.lineJoin = 'round';
 
     if (!revealed || !choice) {
       ctx.font = 'bold 40px "Chakra Petch", "Noto Sans JP", sans-serif';
-      ctx.fillText('問題出題中…', w / 2, h / 2 + 18);
+      ctx.strokeText('問題出題中…', vw / 2, vh / 2 + 18);
+      ctx.fillText('問題出題中…', vw / 2, vh / 2 + 18);
     } else {
       const termName = choice.term.name;
       const fontSize = termName.length <= 7 ? 46 : termName.length <= 12 ? 36 : 29;
       ctx.font = `bold ${fontSize}px "Noto Sans JP", sans-serif`;
-      const lines = wrapJapaneseText(ctx, termName, w - 48);
+      const lines = wrapJapaneseText(ctx, termName, vw - 48);
       if (lines.length === 1) {
-        ctx.fillText(lines[0], w / 2, h / 2 + 18);
+        ctx.strokeText(lines[0], vw / 2, vh / 2 + 18);
+        ctx.fillText(lines[0], vw / 2, vh / 2 + 18);
       } else {
-        ctx.fillText(lines[0], w / 2, h / 2 - 4);
-        ctx.fillText(lines[1], w / 2, h / 2 + 42);
+        ctx.strokeText(lines[0], vw / 2, vh / 2 - 4);
+        ctx.fillText(lines[0], vw / 2, vh / 2 - 4);
+        ctx.strokeText(lines[1], vw / 2, vh / 2 + 42);
+        ctx.fillText(lines[1], vw / 2, vh / 2 + 42);
       }
     }
-    ctx.shadowBlur = 0;
+    ctx.restore();
 
     slot.signTexture.needsUpdate = true;
   }
@@ -760,8 +1309,11 @@ export class TrackItemSystem {
     for (const row of this.rows) {
       for (const lane of row.lanes) {
         lane.spinner.visible = show && row.active;
+        if (lane.pedestalRing) lane.pedestalRing.visible = show && row.active;
         if (!show) {
           lane.padMat.color.set('#06B6D4');
+          lane.pedestalMat?.color.set('#06B6D4');
+          lane.portalVeilMat?.uniforms.uColor.value.set('#06B6D4');
         }
       }
     }
@@ -784,10 +1336,15 @@ export class TrackItemSystem {
         }
         const hex = SUB_ITEMS[choice.itemKind].accentHex;
         slot.padMat.color.set(hex);
+        slot.pedestalMat?.color.set(hex);
+        slot.portalVeilMat?.uniforms.uColor.value.set(hex);
       } else {
         slot.padMat.color.set('#06B6D4');
+        slot.pedestalMat?.color.set('#06B6D4');
+        slot.portalVeilMat?.uniforms.uColor.value.set('#06B6D4');
       }
       slot.spinner.visible = this.showItems && row.active;
+      if (slot.pedestalRing) slot.pedestalRing.visible = this.showItems && row.active;
       this.drawSignboard(slot, choice, revealed);
     });
   }
@@ -799,6 +1356,7 @@ export class TrackItemSystem {
     row.respawnTimer = active ? 0 : autoRespawn ? 4.0 : 9999;
     for (const lane of row.lanes) {
       lane.spinner.visible = this.showItems && active;
+      if (lane.pedestalRing) lane.pedestalRing.visible = this.showItems && active;
       lane.group.visible = active || autoRespawn;
     }
   }
@@ -830,6 +1388,10 @@ export class TrackItemSystem {
     const halo = new THREE.Mesh(this.mineSpikeRingGeo, this.missileGlowMat);
     halo.scale.setScalar(0.65);
     group.add(body, tail, halo);
+    if (this.missileFinsGeo) {
+      const fins = new THREE.Mesh(this.missileFinsGeo, this.missileMetallicMat);
+      group.add(fins);
+    }
     group.scale.setScalar(scaleMult * (itemPower >= 1.3 ? 1.3 : 1.08));
     this.scene.add(group);
 
@@ -843,6 +1405,7 @@ export class TrackItemSystem {
       stunDuration: 1.35 * Math.min(1.35, itemPower),
       ttl: 4.8 + itemPower * 0.5,
       mesh: group,
+      haloMesh: halo,
     });
   }
 
@@ -858,6 +1421,17 @@ export class TrackItemSystem {
     const core = new THREE.Mesh(this.laserCoreGeo, this.laserCoreMat);
     const outer = new THREE.Mesh(this.laserOuterGeo, this.laserOuterMat);
     group.add(core, outer);
+
+    let coilMesh: THREE.Mesh | undefined;
+    if (this.laserHelixGeo) {
+      coilMesh = new THREE.Mesh(this.laserHelixGeo, this.laserOuterMat);
+      group.add(coilMesh);
+    }
+    if (this.laserTipConeGeo) {
+      const tipCone = new THREE.Mesh(this.laserTipConeGeo, this.laserOuterMat);
+      tipCone.position.z = 11.4;
+      group.add(tipCone);
+    }
 
     if (enhanced) {
       const twinL = new THREE.Mesh(this.laserCoreGeo, this.laserOuterMat);
@@ -878,6 +1452,7 @@ export class TrackItemSystem {
       stunDuration: 1.4 * Math.min(1.35, itemPower),
       ttl: 1.25,
       mesh: group,
+      coilMesh,
     };
     this.positionLaser(laser);
     this.lasers.push(laser);
@@ -888,12 +1463,20 @@ export class TrackItemSystem {
     const baseScale = enhanced ? 1.35 : 1.12;
 
     const group = new THREE.Group();
-    const core = new THREE.Mesh(this.mineCoreGeo, this.mineMat);
+    const core = new THREE.Mesh(
+      this.mineCoreGeo,
+      this.detailTier === 'standard' ? this.mineMat : this.mineMetallicMat
+    );
     const ringA = new THREE.Mesh(this.mineSpikeRingGeo, this.mineMat);
     const ringB = new THREE.Mesh(this.mineOuterRingGeo, this.mineBeaconMat);
     const beacon = new THREE.Mesh(this.mineBeaconGeo, this.mineBeaconMat);
-    beacon.position.y = 2.3;
+    beacon.position.y = this.detailTier === 'hero' ? 3.1 : 2.3;
     group.add(core, ringA, ringB, beacon);
+    if (this.mineDangerZoneGeo) {
+      const danger = new THREE.Mesh(this.mineDangerZoneGeo, this.mineDangerZoneMat);
+      danger.position.y = -0.95;
+      group.add(danger);
+    }
     group.scale.setScalar(baseScale);
 
     this.track.sampleAtS(s, _sample);
@@ -929,6 +1512,13 @@ export class TrackItemSystem {
     const reticleMesh = new THREE.Mesh(this.bombReticleGeo, this.bombReticleMat);
     reticleMesh.position.y = 0.25;
 
+    let outerReticleMesh: THREE.Mesh | undefined;
+    if (this.bombOuterReticleGeo) {
+      outerReticleMesh = new THREE.Mesh(this.bombOuterReticleGeo, this.bombReticleMat);
+      outerReticleMesh.position.y = 0.3;
+      group.add(outerReticleMesh);
+    }
+
     const haloMesh = new THREE.Mesh(this.bombHaloGeo, this.bombReticleMat);
     haloMesh.position.y = 2.6;
 
@@ -959,11 +1549,44 @@ export class TrackItemSystem {
       stunDuration: 1.45 * Math.min(1.3, itemPower),
       group,
       reticleMesh,
+      outerReticleMesh,
       haloMesh,
       beamMesh,
       coreBeamMesh,
       domeMesh,
     });
+  }
+
+  public prepareForPrecompile(show: boolean): void {
+    const sw = this.shockwaves[0];
+    if (sw) sw.mesh.visible = show ? true : sw.active;
+
+    const dr = this.dashRings[0];
+    if (dr) dr.mesh.visible = show ? true : dr.active && dr.elapsed >= 0;
+
+    const ds = this.dashStreaks[0];
+    if (ds) ds.mesh.visible = show ? true : ds.active && ds.elapsed >= 0;
+
+    const hb = this.hitBursts[0];
+    if (hb) hb.group.visible = show ? true : hb.active;
+  }
+
+  private acquirePoolSlot<T extends { active: boolean; elapsed: number; duration: number }>(
+    pool: T[]
+  ): T | null {
+    if (pool.length === 0) return null;
+    let oldest = pool[0];
+    let oldestRatio = -Infinity;
+    for (let i = 0; i < pool.length; i++) {
+      const item = pool[i];
+      if (!item.active) return item;
+      const ratio = item.elapsed / Math.max(0.01, item.duration);
+      if (ratio > oldestRatio) {
+        oldestRatio = ratio;
+        oldest = item;
+      }
+    }
+    return oldest;
   }
 
   public spawnShockwave(
@@ -973,26 +1596,20 @@ export class TrackItemSystem {
     maxRadius = 12,
     duration = 0.55
   ): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(this.shockwaveGeo, mat);
-    mesh.position.copy(pos).addScaledVector(up, 0.9);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
-    mesh.quaternion.copy(q);
-    this.scene.add(mesh);
+    const sw = this.acquirePoolSlot(this.shockwaves);
+    if (!sw) return;
 
-    this.shockwaves.push({
-      elapsed: 0,
-      duration,
-      maxRadius,
-      mesh,
-      material: mat,
-    });
+    sw.active = true;
+    sw.elapsed = 0;
+    sw.duration = duration;
+    sw.maxRadius = maxRadius;
+    sw.material.color.setHex(colorHex);
+    sw.material.opacity = 0.9;
+    sw.mesh.position.copy(pos).addScaledVector(up, 0.9);
+    _tmpQuat.setFromUnitVectors(_upAxis, up);
+    sw.mesh.quaternion.copy(_tmpQuat);
+    sw.mesh.scale.set(0.8, 1, 0.8);
+    sw.mesh.visible = true;
   }
 
   public spawnHitBurst(
@@ -1001,41 +1618,37 @@ export class TrackItemSystem {
     colorHex: number,
     scale = 1.0
   ): void {
-    const group = new THREE.Group();
-    group.position.copy(pos).addScaledVector(up, 0.8);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
-    group.quaternion.copy(q);
+    const hb = this.acquirePoolSlot(this.hitBursts);
+    if (hb) {
+      hb.active = true;
+      hb.elapsed = 0;
+      hb.duration = 0.52;
+      hb.maxScale = 5.2 * scale;
+      hb.group.position.copy(pos).addScaledVector(up, 0.8);
+      _tmpQuat.setFromUnitVectors(_upAxis, up);
+      hb.group.quaternion.copy(_tmpQuat);
+      hb.group.scale.set(0.75, 0.7, 0.75);
+      hb.sphereMat.color.setHex(colorHex);
+      hb.sphereMat.opacity = 0.88;
+      hb.pillarMat.opacity = 0.85;
 
-    const sphereMat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.88,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const pillarMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-
-    const sphereMesh = new THREE.Mesh(this.burstSphereGeo, sphereMat);
-    const pillarMesh = new THREE.Mesh(this.burstPillarGeo, pillarMat);
-    pillarMesh.position.y = 6.5;
-    group.add(sphereMesh, pillarMesh);
-    this.scene.add(group);
-
-    this.hitBursts.push({
-      elapsed: 0,
-      duration: 0.52,
-      maxScale: 5.2 * scale,
-      group,
-      sphereMat,
-      pillarMat,
-    });
+      if (hb.sparkPositions && hb.sparkVels && hb.sparkGeo && hb.sparkMat) {
+        hb.sparkPositions.fill(0);
+        const count = hb.sparkPositions.length / 3;
+        for (let i = 0; i < count; i++) {
+          const theta = ((i * 137.5) % 360) * (Math.PI / 180);
+          const speed = (12 + (i % 5) * 4.5) * scale;
+          hb.sparkVels[i * 3] = Math.cos(theta) * speed;
+          hb.sparkVels[i * 3 + 1] = (4 + (i % 4) * 3.8) * scale;
+          hb.sparkVels[i * 3 + 2] = Math.sin(theta) * speed;
+        }
+        (hb.sparkGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        hb.sparkMat.color.setHex(colorHex);
+        hb.sparkMat.size = (this.detailTier === 'hero' ? 2.1 : 1.55) * scale;
+        hb.sparkMat.opacity = 0.95;
+      }
+      hb.group.visible = true;
+    }
 
     this.spawnShockwave(pos, up, colorHex, 11 * scale, 0.48);
     this.spawnShockwave(pos, up, 0xffffff, 7 * scale, 0.34);
@@ -1049,36 +1662,67 @@ export class TrackItemSystem {
     isSuper = false
   ): void {
     const right = _left.crossVectors(up, tangent).normalize();
-    const orthoUp = new THREE.Vector3().crossVectors(tangent, right).normalize();
-    _m4.makeBasis(right, orthoUp, tangent);
-    const basisQuat = new THREE.Quaternion().setFromRotationMatrix(_m4);
+    _orthoUp.crossVectors(tangent, right).normalize();
+    _m4.makeBasis(right, _orthoUp, tangent);
+    _tmpQuat.setFromRotationMatrix(_m4);
 
     const count = isSuper ? 3 : 2;
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i === 0 ? colorHex : 0xffffff,
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(this.dashRingGeo, mat);
-      mesh.position.copy(pos).addScaledVector(up, 0.85).addScaledVector(tangent, i * 2.2);
-      mesh.quaternion.copy(basisQuat);
-      this.scene.add(mesh);
-
-      this.dashRings.push({
-        elapsed: -i * 0.04,
-        duration: isSuper ? 0.52 : 0.40,
-        maxRadius: (isSuper ? 6.5 : 4.8) - i * 0.7,
-        mesh,
-        material: mat,
-      });
+      const dr = this.acquirePoolSlot(this.dashRings);
+      if (!dr) break;
+      dr.active = true;
+      dr.elapsed = -i * 0.04;
+      dr.duration = isSuper ? 0.52 : 0.40;
+      dr.maxRadius = (isSuper ? 6.5 : 4.8) - i * 0.7;
+      dr.material.color.setHex(i === 0 ? colorHex : 0xffffff);
+      dr.material.opacity = 0.92;
+      dr.mesh.position.copy(pos).addScaledVector(up, 0.85).addScaledVector(tangent, i * 2.2);
+      dr.mesh.quaternion.copy(_tmpQuat);
+      dr.mesh.scale.setScalar(1.1);
+      dr.mesh.visible = i === 0;
     }
+
+    if (this.dashStreakGeo) {
+      for (const side of [-1, 1]) {
+        const ds = this.acquirePoolSlot(this.dashStreaks);
+        if (!ds) break;
+        ds.active = true;
+        ds.elapsed = 0;
+        ds.duration = isSuper ? 0.44 : 0.34;
+        ds.maxRadius = 1.5;
+        ds.material.color.setHex(colorHex);
+        ds.material.opacity = 0.85;
+        ds.mesh.position
+          .copy(pos)
+          .addScaledVector(up, 0.9)
+          .addScaledVector(right, side * 1.85);
+        ds.mesh.quaternion.copy(_tmpQuat);
+        ds.mesh.scale.setScalar(1.1);
+        ds.mesh.visible = true;
+      }
+    }
+
     this.spawnShockwave(pos, up, colorHex, isSuper ? 16 : 11, 0.45);
   }
 
+  public spawnGateCollectBurst(
+    pos: THREE.Vector3,
+    tangent: THREE.Vector3,
+    up: THREE.Vector3,
+    itemKind: SubItemType,
+    isBigBoost = false
+  ): void {
+    _colorTmp.set(SUB_ITEMS[itemKind].accentHex);
+    const hex = _colorTmp.getHex();
+    this.spawnDashRings(pos, tangent, up, isBigBoost ? 0xf59e0b : hex, isBigBoost || this.detailTier === 'hero');
+    if (this.detailTier !== 'standard') {
+      this.spawnHitBurst(pos, up, hex, this.detailTier === 'hero' ? 1.05 : 0.82);
+    }
+  }
+
   public update(dt: number, elapsed: number): void {
+    this.portalTimeUniform.value = elapsed;
+
     if (this.courseTextures) {
       this.courseTextures.approachRunwayTexture.offset.y =
         (((this.courseTextures.approachRunwayTexture.offset.y - dt * 1.15) % 1) + 1) % 1;
@@ -1096,7 +1740,26 @@ export class TrackItemSystem {
         for (const lane of row.lanes) {
           lane.spinner.rotation.y += dt * 2.1;
           lane.spinner.position.y = 1.85 + Math.sin(elapsed * 2.5 + lane.basePhase) * 0.22;
+          for (let sIdx = 0; sIdx < lane.subSpinners.length; sIdx++) {
+            lane.subSpinners[sIdx].rotation.z += dt * (sIdx % 2 === 0 ? 2.6 : -2.2);
+          }
+          if (lane.pedestalRing) {
+            const pScale = 0.96 + Math.sin(elapsed * 3.4 + lane.basePhase) * 0.08;
+            lane.pedestalRing.scale.set(pScale, pScale, 1);
+          }
         }
+      }
+    }
+
+    for (const m of this.missiles) {
+      if (m.haloMesh) {
+        m.haloMesh.rotation.z += dt * 7.5;
+      }
+    }
+
+    for (const l of this.lasers) {
+      if (l.coilMesh) {
+        l.coilMesh.rotation.z += dt * 16.0;
       }
     }
 
@@ -1114,38 +1777,51 @@ export class TrackItemSystem {
       }
     }
 
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.shockwaves.length; i++) {
       const sw = this.shockwaves[i];
+      if (!sw.active) continue;
       sw.elapsed += dt;
       const t = Math.min(1, sw.elapsed / sw.duration);
       const radius = 0.8 + sw.maxRadius * (1 - Math.pow(1 - t, 2.2));
       sw.mesh.scale.set(radius, 1, radius);
       sw.material.opacity = (1 - t) * 0.88;
       if (t >= 1) {
-        this.scene.remove(sw.mesh);
-        sw.material.dispose();
-        this.shockwaves.splice(i, 1);
+        sw.active = false;
+        sw.mesh.visible = false;
       }
     }
 
-    for (let i = this.hitBursts.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.hitBursts.length; i++) {
       const hb = this.hitBursts[i];
+      if (!hb.active) continue;
       hb.elapsed += dt;
       const t = Math.min(1, hb.elapsed / hb.duration);
       const s = 0.7 + hb.maxScale * (1 - Math.pow(1 - t, 2.6));
       hb.group.scale.set(s * 0.75, 0.7 + s * 0.55, s * 0.75);
       hb.sphereMat.opacity = (1 - t) * 0.85;
       hb.pillarMat.opacity = (1 - t) * 0.8;
+
+      if (hb.sparkGeo && hb.sparkPositions && hb.sparkVels && hb.sparkMat) {
+        const arr = hb.sparkPositions;
+        const invScale = 1 / Math.max(0.5, s * 0.65);
+        for (let k = 0; k < arr.length; k += 3) {
+          arr[k] += hb.sparkVels[k] * dt * invScale;
+          arr[k + 1] += (hb.sparkVels[k + 1] - 9.8 * hb.elapsed) * dt * invScale;
+          arr[k + 2] += hb.sparkVels[k + 2] * dt * invScale;
+        }
+        (hb.sparkGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        hb.sparkMat.opacity = Math.max(0, (1 - t) * 0.95);
+      }
+
       if (t >= 1) {
-        this.scene.remove(hb.group);
-        hb.sphereMat.dispose();
-        hb.pillarMat.dispose();
-        this.hitBursts.splice(i, 1);
+        hb.active = false;
+        hb.group.visible = false;
       }
     }
 
-    for (let i = this.dashRings.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.dashRings.length; i++) {
       const dr = this.dashRings[i];
+      if (!dr.active) continue;
       dr.elapsed += dt;
       if (dr.elapsed < 0) {
         dr.mesh.visible = false;
@@ -1157,9 +1833,23 @@ export class TrackItemSystem {
       dr.mesh.scale.setScalar(r);
       dr.material.opacity = (1 - t) * 0.9;
       if (t >= 1) {
-        this.scene.remove(dr.mesh);
-        dr.material.dispose();
-        this.dashRings.splice(i, 1);
+        dr.active = false;
+        dr.mesh.visible = false;
+      }
+    }
+
+    for (let i = 0; i < this.dashStreaks.length; i++) {
+      const ds = this.dashStreaks[i];
+      if (!ds.active) continue;
+      ds.elapsed += dt;
+      ds.mesh.visible = true;
+      const t = Math.min(1, ds.elapsed / ds.duration);
+      const r = 1.1 + ds.maxRadius * (1 - Math.pow(1 - t, 2.0));
+      ds.mesh.scale.setScalar(r);
+      ds.material.opacity = (1 - t) * 0.85;
+      if (t >= 1) {
+        ds.active = false;
+        ds.mesh.visible = false;
       }
     }
   }
@@ -1188,13 +1878,17 @@ export class TrackItemSystem {
 
   public positionBombStrike(b: ActiveBombStrike, targetPos: THREE.Vector3, targetUp: THREE.Vector3): void {
     b.group.position.copy(targetPos);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), targetUp);
-    b.group.quaternion.copy(q);
+    _tmpQuat.setFromUnitVectors(_upAxis, targetUp);
+    b.group.quaternion.copy(_tmpQuat);
 
     if (!b.detonated) {
       const pulse = 0.85 + Math.sin(b.lockTimer * 22) * 0.3;
       b.reticleMesh.scale.setScalar(pulse * 1.5);
       b.reticleMesh.rotation.z += 0.16;
+      if (b.outerReticleMesh) {
+        b.outerReticleMesh.scale.setScalar((1.25 - pulse * 0.25) * 1.35);
+        b.outerReticleMesh.rotation.z -= 0.11;
+      }
       b.haloMesh.scale.setScalar(0.95 + (1 - pulse) * 0.45);
       b.beamMesh.scale.set(0.42, 1, 0.42);
       b.coreBeamMesh.visible = false;
@@ -1204,6 +1898,7 @@ export class TrackItemSystem {
       b.domeMesh.visible = true;
       b.domeMesh.scale.setScalar(Math.max(0.5, domeRadius));
       b.reticleMesh.visible = false;
+      if (b.outerReticleMesh) b.outerReticleMesh.visible = false;
       b.haloMesh.visible = false;
       b.coreBeamMesh.visible = true;
       const beamRadius = 2.2 * (1 - p * 0.55);
@@ -1250,25 +1945,25 @@ export class TrackItemSystem {
     for (const mine of this.mines) this.scene.remove(mine.mesh);
     for (const b of this.bombStrikes) this.scene.remove(b.group);
     for (const sw of this.shockwaves) {
-      this.scene.remove(sw.mesh);
-      sw.material.dispose();
+      sw.active = false;
+      sw.mesh.visible = false;
     }
     for (const hb of this.hitBursts) {
-      this.scene.remove(hb.group);
-      hb.sphereMat.dispose();
-      hb.pillarMat.dispose();
+      hb.active = false;
+      hb.group.visible = false;
     }
     for (const dr of this.dashRings) {
-      this.scene.remove(dr.mesh);
-      dr.material.dispose();
+      dr.active = false;
+      dr.mesh.visible = false;
+    }
+    for (const ds of this.dashStreaks) {
+      ds.active = false;
+      ds.mesh.visible = false;
     }
     this.missiles = [];
     this.lasers = [];
     this.mines = [];
     this.bombStrikes = [];
-    this.shockwaves = [];
-    this.hitBursts = [];
-    this.dashRings = [];
     for (const row of this.rows) {
       this.setRowVisible(row.rowIndex, true, true);
       this.setRowQuizDisplay(row.rowIndex, null, false);
@@ -1277,12 +1972,17 @@ export class TrackItemSystem {
 
   public dispose(): void {
     this.resetDynamicHazards();
+    this.scene.remove(this.vfxPoolGroup);
     for (const row of this.rows) {
       for (const lane of row.lanes) {
         this.scene.remove(lane.group);
       }
     }
     this.rows = [];
+    this.shockwaves = [];
+    this.hitBursts = [];
+    this.dashRings = [];
+    this.dashStreaks = [];
     this.textures.forEach((t) => t.dispose());
     this.geometries.forEach((g) => g.dispose());
     this.materials.forEach((m) => m.dispose());

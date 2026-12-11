@@ -2,7 +2,17 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ProceduralTextures } from './textures';
 import type { TrackSample } from './track';
-import type { CourseId } from './types';
+import type { CourseId, PlayerModelDetail } from './types';
+
+export interface ViaductTrafficSpec {
+  x: number;
+  y: number;
+  baseZ: number;
+  laneOffset: number;
+  dir: 1 | -1;
+  speed: number;
+  phase: number;
+}
 
 export interface SceneryBuildContext {
   group: THREE.Group;
@@ -11,6 +21,7 @@ export interface SceneryBuildContext {
   centerZ: number;
   floorY: number;
   textures: ProceduralTextures;
+  detailTier: PlayerModelDetail;
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T;
   trackMat: <T extends THREE.Material>(m: T) => T;
   animatedReactorRings: THREE.Mesh[];
@@ -23,6 +34,9 @@ export interface SceneryBuildContext {
   }[];
   onOrbitalRings?: (mainRing: THREE.Mesh, secondaryHalo: THREE.Mesh) => void;
   onOceanTurbines?: (inst: THREE.InstancedMesh, transforms: TurbineBladeTransform[]) => void;
+  onShaderTimeUniform?: (u: { value: number }) => void;
+  onViaductTraffic?: (inst: THREE.InstancedMesh, specs: ViaductTrafficSpec[]) => void;
+  onEarthSphere?: (earth: THREE.Mesh) => void;
 }
 
 export interface TurbineBladeTransform {
@@ -1228,7 +1242,67 @@ export function buildOrbitalCityScenery(ctx: SceneryBuildContext): void {
     needle.position.y = 228;
     nexus.add(lowerRing, upperRing, needle);
 
+    if (ctx.detailTier === 'hero') {
+      const beamCol = domainColors[colorIdx % domainColors.length];
+      const beamGeo = trackGeo(new THREE.CylinderGeometry(1.4, 9.5, 420, 12, 1, true));
+      const beamMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: beamCol,
+          transparent: true,
+          opacity: 0.16,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+      beamMesh.position.y = 390;
+      nexus.add(beamMesh);
+    }
+
     group.add(nexus);
+  }
+
+  // 7. Hero Tier: Animated Cyber-Traffic Streams gliding along Elevated Viaducts
+  if (ctx.detailTier === 'hero' && viaductPlacements.length > 0) {
+    const trafficCount = Math.min(120, viaductPlacements.length * 2);
+    const podGeo = trackGeo(new THREE.BoxGeometry(1.6, 0.75, 5.4));
+    const podMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+      })
+    );
+    const trafficInst = new THREE.InstancedMesh(podGeo, podMat, trafficCount);
+    const specs: ViaductTrafficSpec[] = [];
+    const tColor = new THREE.Color();
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < trafficCount; i++) {
+      const vp = viaductPlacements[i % viaductPlacements.length];
+      const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
+      const laneOffset = dir === 1 ? 4.4 : -4.4;
+      const spec: ViaductTrafficSpec = {
+        x: vp.x,
+        y: floorY + 17.6,
+        baseZ: vp.z,
+        laneOffset,
+        dir,
+        speed: 38 + (i % 5) * 9,
+        phase: (i * 19.7) % 60,
+      };
+      specs.push(spec);
+      dummy.position.set(spec.x + spec.laneOffset, spec.y, spec.baseZ);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      trafficInst.setMatrixAt(i, dummy.matrix);
+      tColor.setHex(dir === 1 ? 0x38bdf8 : 0xfbbf24);
+      trafficInst.setColorAt(i, tColor);
+    }
+    trafficInst.instanceMatrix.needsUpdate = true;
+    if (trafficInst.instanceColor) trafficInst.instanceColor.needsUpdate = true;
+    trafficInst.computeBoundingSphere();
+    group.add(trafficInst);
+    ctx.onViaductTraffic?.(trafficInst, specs);
   }
 }
 
@@ -1326,6 +1400,50 @@ export function buildOceanicCityScenery(ctx: SceneryBuildContext): void {
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
   oceanMesh.position.set(centerX, floorY, centerZ);
   group.add(oceanMesh);
+
+  if (ctx.detailTier !== 'standard') {
+    const waveTime = { value: 0 };
+    ctx.onShaderTimeUniform?.(waveTime);
+    const glintGeo = trackGeo(new THREE.CircleGeometry(2400, 32));
+    glintGeo.rotateX(-Math.PI / 2);
+    const glintMat = trackMat(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: waveTime,
+          uColor: { value: new THREE.Color(ctx.detailTier === 'hero' ? 0x5eead4 : 0x2dd4bf) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vWorldXz;
+          varying float vFade;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldXz = wp.xz;
+            vFade = clamp(1.0 - length(position.xz) / 2400.0, 0.0, 1.0);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform vec3 uColor;
+          varying vec2 vWorldXz;
+          varying float vFade;
+          void main() {
+            vec2 p = vWorldXz * 0.022;
+            float w1 = sin(p.x * 1.4 + p.y * 0.9 + uTime * 1.3);
+            float w2 = cos(p.x * 0.8 - p.y * 1.5 - uTime * 1.1);
+            float crest = pow(max(0.0, (w1 + w2) * 0.5), 3.2);
+            gl_FragColor = vec4(uColor * 1.3, crest * 0.24 * vFade);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const glintMesh = new THREE.Mesh(glintGeo, glintMat);
+    glintMesh.position.set(centerX, floorY + 0.35, centerZ);
+    group.add(glintMesh);
+  }
 
   // 2. Marine Arcology Towers & Hyperboloid Cooling Complexes (~210 multi-part buildings)
   const { facadeMat, metalMat, glowMat } = makeBuildingMaterials(textures, 0x5eead4);
@@ -1570,6 +1688,22 @@ export function buildOceanicCityScenery(ctx: SceneryBuildContext): void {
       tank.position.set(Math.cos(ang) * 32, 11, Math.sin(ang) * 32);
       plant.add(tank);
     }
+    if (ctx.detailTier === 'hero') {
+      const beaconBeamGeo = trackGeo(new THREE.CylinderGeometry(1.6, 8.2, 340, 12, 1, true));
+      const beaconBeamMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x2dd4bf,
+          transparent: true,
+          opacity: 0.14,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const beaconBeam = new THREE.Mesh(beaconBeamGeo, beaconBeamMat);
+      beaconBeam.position.y = 240;
+      plant.add(beaconBeam);
+    }
     group.add(plant);
   }
 }
@@ -1677,29 +1811,60 @@ export function buildLunarFrontierScenery(ctx: SceneryBuildContext): void {
   const earthGroup = new THREE.Group();
   earthGroup.position.set(centerX + 520, 420, centerZ - 1450);
   const earthSphere = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(132, 48, 36)),
+    trackGeo(new THREE.SphereGeometry(132, 32, 24)),
     trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.earthSurfaceTexture,
         emissiveMap: textures.earthSurfaceTexture,
         emissive: new THREE.Color(0x0284c7),
-        emissiveIntensity: 0.42,
+        emissiveIntensity: ctx.detailTier === 'hero' ? 0.54 : 0.42,
         roughness: 0.55,
       })
     )
   );
   const earthHalo = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(142, 36, 28)),
+    trackGeo(new THREE.SphereGeometry(ctx.detailTier !== 'standard' ? 146 : 142, 28, 20)),
     trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.22,
-        side: THREE.BackSide,
-      })
+      ctx.detailTier !== 'standard'
+        ? new THREE.ShaderMaterial({
+            uniforms: {
+              uColor: { value: new THREE.Color(0x38bdf8) },
+            },
+            vertexShader: /* glsl */ `
+              varying vec3 vNormalView;
+              varying vec3 vViewPos;
+              void main() {
+                vNormalView = normalize(normalMatrix * normal);
+                vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                vViewPos = -mv.xyz;
+                gl_Position = projectionMatrix * mv;
+              }
+            `,
+            fragmentShader: /* glsl */ `
+              uniform vec3 uColor;
+              varying vec3 vNormalView;
+              varying vec3 vViewPos;
+              void main() {
+                vec3 V = normalize(vViewPos + vec3(0.0, 0.0, 0.0001));
+                float rim = pow(clamp(0.72 - dot(normalize(vNormalView), -V), 0.0, 1.0), 2.4);
+                gl_FragColor = vec4(uColor * 1.4, rim * 0.65);
+              }
+            `,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.BackSide,
+          })
+        : new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.22,
+            side: THREE.BackSide,
+          })
     )
   );
   earthGroup.add(earthSphere, earthHalo);
+  ctx.onEarthSphere?.(earthSphere);
   group.add(earthGroup);
 
   // 3. Geodesic Lunar Bio-Domes, Hydroponic Cores & Parabolic Comms Arrays
@@ -1781,6 +1946,22 @@ export function buildLunarFrontierScenery(ctx: SceneryBuildContext): void {
     const dish = new THREE.Mesh(radarDishGeo, titaniumMat);
     dish.position.set(26, 50, -14);
     dish.rotation.x = Math.PI * 0.45;
+    if (ctx.detailTier === 'hero') {
+      const scanBeamGeo = trackGeo(new THREE.CylinderGeometry(18, 1.2, 260, 12, 1, true));
+      const scanBeamMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.14,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const scanBeam = new THREE.Mesh(scanBeamGeo, scanBeamMat);
+      scanBeam.position.y = 135;
+      dish.add(scanBeam);
+    }
     ctx.animatedRadarDishes.push({ mesh: dish, phase: bIdx * 1.35 });
 
     base.add(pad, ring, coreGarden, dome, tunnel, coreTower, dish);
@@ -2168,6 +2349,23 @@ export function buildSkyCityScenery(ctx: SceneryBuildContext): void {
       island.add(sat);
     }
 
+    if (ctx.detailTier === 'hero') {
+      const tetherGeo = trackGeo(new THREE.CylinderGeometry(1.5, 6.0, 220, 10, 1, true));
+      const tetherMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xa855f7,
+          transparent: true,
+          opacity: 0.16,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const tether = new THREE.Mesh(tetherGeo, tetherMat);
+      tether.position.y = -115;
+      island.add(tether);
+    }
+
     ctx.animatedSkyIslands.push({
       group: island,
       baseY: cy,
@@ -2175,6 +2373,60 @@ export function buildSkyCityScenery(ctx: SceneryBuildContext): void {
       phase: cIdx * 1.15,
     });
     group.add(island);
+  }
+
+  // 4. Hero & Ultra Tier: Stratospheric Aurora Borealis Curtain Ribbons in Sky City
+  if (ctx.detailTier !== 'standard') {
+    const auroraTime = { value: 0 };
+    ctx.onShaderTimeUniform?.(auroraTime);
+    const auroraMat = trackMat(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: auroraTime,
+          uColorA: { value: new THREE.Color(0x22d3ee) },
+          uColorB: { value: new THREE.Color(0xc084fc) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform vec3 uColorA;
+          uniform vec3 uColorB;
+          varying vec2 vUv;
+          void main() {
+            float wave1 = sin(vUv.x * 16.0 + uTime * 0.45) * 0.5 + 0.5;
+            float wave2 = sin(vUv.x * 31.0 - uTime * 0.72) * 0.5 + 0.5;
+            float curtain = pow(wave1 * 0.65 + wave2 * 0.35, 1.8);
+            float vertFade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.2, vUv.y);
+            float edgeFade = smoothstep(0.0, 0.15, vUv.x) * smoothstep(1.0, 0.85, vUv.x);
+            vec3 col = mix(uColorA, uColorB, 0.45 + 0.45 * sin(vUv.x * 9.0 + uTime * 0.3));
+            float alpha = curtain * vertFade * edgeFade * ${ctx.detailTier === 'hero' ? '0.42' : '0.26'};
+            gl_FragColor = vec4(col * 1.35, clamp(alpha, 0.0, 0.55));
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.BackSide,
+      })
+    );
+
+    const ribbonConfigs = [
+      { radius: 1750, height: 340, y: 420, rotY: 0.4, arc: Math.PI * 1.15 },
+      { radius: 1920, height: 280, y: 520, rotY: 2.8, arc: Math.PI * 0.95 },
+    ];
+    for (const rc of ribbonConfigs) {
+      const arcGeo = trackGeo(new THREE.CylinderGeometry(rc.radius, rc.radius, rc.height, 36, 1, true, 0, rc.arc));
+      const mesh = new THREE.Mesh(arcGeo, auroraMat);
+      mesh.position.set(centerX, rc.y, centerZ);
+      mesh.rotation.y = rc.rotY;
+      group.add(mesh);
+    }
   }
 }
 

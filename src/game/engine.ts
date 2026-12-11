@@ -126,25 +126,25 @@ const HIDDEN_WRONG_PENALTY: Record<
   }
 > = {
   phantom: {
-    spinDur: 2.2,
-    penaltyDur: 4.5,
-    speedMult: 0.28,
-    spinMaxMult: 0.40,
-    recoveryMaxMult: 0.76,
+    spinDur: 1.85,
+    penaltyDur: 3.7,
+    speedMult: 0.36,
+    spinMaxMult: 0.45,
+    recoveryMaxMult: 0.79,
   },
   valkyrie: {
-    spinDur: 2.9,
-    penaltyDur: 6.4,
-    speedMult: 0.16,
-    spinMaxMult: 0.30,
-    recoveryMaxMult: 0.66,
+    spinDur: 2.15,
+    penaltyDur: 4.4,
+    speedMult: 0.28,
+    spinMaxMult: 0.39,
+    recoveryMaxMult: 0.73,
   },
   tempest: {
-    spinDur: 3.9,
-    penaltyDur: 8.8,
-    speedMult: 0.05,
-    spinMaxMult: 0.20,
-    recoveryMaxMult: 0.54,
+    spinDur: 2.55,
+    penaltyDur: 5.2,
+    speedMult: 0.20,
+    spinMaxMult: 0.33,
+    recoveryMaxMult: 0.67,
   },
 };
 
@@ -153,6 +153,7 @@ const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _vC = new THREE.Vector3();
 const _vD = new THREE.Vector3();
+const _vE = new THREE.Vector3();
 const _vLeft = new THREE.Vector3();
 const _vFwd = new THREE.Vector3();
 const _vUp = new THREE.Vector3();
@@ -239,6 +240,21 @@ export class RaceEngine {
   private dustPoints: THREE.Points;
   private dustGeo: THREE.BufferGeometry;
   private dustMat: THREE.PointsMaterial;
+  private warpGeo: THREE.BufferGeometry;
+  private warpMat: THREE.LineBasicMaterial;
+  private warpLines: THREE.LineSegments;
+  private warpSeeds: Float32Array;
+  private trailGeo: THREE.BufferGeometry;
+  private trailMat: THREE.PointsMaterial;
+  private trailPoints: THREE.Points;
+  private trailVels: Float32Array;
+  private trailAges: Float32Array;
+  private trailMaxAges: Float32Array;
+  private trailBaseCols: Float32Array;
+  private trailCursor = 0;
+  private trailHasActive = false;
+  private warpOpacity = 0;
+  private sceneReady = false;
   private audio = new RaceAudioEngine();
   private maxAnisotropy: number;
 
@@ -258,6 +274,7 @@ export class RaceEngine {
   private courseDetail: CourseDetailLevel = 'detailed';
   private speedClass: SpeedClass = 'normal';
   private builtRacersSignature = '';
+  private builtTrackSignature = '';
 
   private racers: RacerState[] = [];
   private playerRacer!: RacerState;
@@ -282,6 +299,8 @@ export class RaceEngine {
 
   private countdownTimer = 0;
   private finishCelebrationTimer = 0;
+  private finishOrbitElapsed = 0;
+  private finishOrbitDir = 1;
   private lastBeepStep = 4;
   private raceElapsedMs = 0;
   private totalElapsedSec = 0;
@@ -304,6 +323,8 @@ export class RaceEngine {
   private menuOrbitAngle = 0.6;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
+  private prevCamCarPos = new THREE.Vector3();
+  private hasPrevCamCarPos = false;
   private camFov = 64;
   private camInitialized = false;
   private hudEmitAccum = 0;
@@ -412,9 +433,22 @@ export class RaceEngine {
 
     this.maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(this.maxAnisotropy);
-    this.track = createTrack(this.courseKey, this.textures, this.isSoftwareGl, this.courseDetail);
+    this.builtTrackSignature = `${this.courseKey}:${this.courseDetail}:${this.playerModelDetail}`;
+    this.track = createTrack(
+      this.courseKey,
+      this.textures,
+      this.isSoftwareGl,
+      this.courseDetail,
+      this.playerModelDetail
+    );
     scene.add(this.track.group);
-    this.itemSystem = new TrackItemSystem(scene, this.track, this.maxAnisotropy, this.textures);
+    this.itemSystem = new TrackItemSystem(
+      scene,
+      this.track,
+      this.maxAnisotropy,
+      this.textures,
+      this.playerModelDetail
+    );
 
     // Speed-dust starfield particle box around track
     const dustCount = 340;
@@ -439,12 +473,67 @@ export class RaceEngine {
     this.dustPoints.frustumCulled = false;
     scene.add(this.dustPoints);
 
+    // 3D High-Speed Warp Streaks around camera (linked to Hero / Ultra quality tier)
+    const warpCount = 96;
+    const warpPos = new Float32Array(warpCount * 2 * 3);
+    this.warpSeeds = new Float32Array(warpCount * 3);
+    for (let i = 0; i < warpCount; i++) {
+      this.warpSeeds[i * 3] = (Math.random() - 0.5) * 70;
+      this.warpSeeds[i * 3 + 1] = (Math.random() - 0.5) * 26;
+      this.warpSeeds[i * 3 + 2] = (Math.random() - 0.5) * 70;
+      warpPos[i * 6] = this.warpSeeds[i * 3];
+      warpPos[i * 6 + 1] = this.warpSeeds[i * 3 + 1];
+      warpPos[i * 6 + 2] = this.warpSeeds[i * 3 + 2];
+      warpPos[i * 6 + 3] = this.warpSeeds[i * 3];
+      warpPos[i * 6 + 4] = this.warpSeeds[i * 3 + 1];
+      warpPos[i * 6 + 5] = this.warpSeeds[i * 3 + 2] + 0.5;
+    }
+    this.warpGeo = new THREE.BufferGeometry();
+    this.warpGeo.setAttribute('position', new THREE.BufferAttribute(warpPos, 3));
+    this.warpMat = new THREE.LineBasicMaterial({
+      color: courseSpec.dustColor,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.warpLines = new THREE.LineSegments(this.warpGeo, this.warpMat);
+    this.warpLines.frustumCulled = false;
+    scene.add(this.warpLines);
+
+    // Player Exhaust & Wingtip Spark Trail (zero-GC ring buffer)
+    const trailCount = 120;
+    const trailPos = new Float32Array(trailCount * 3);
+    const trailCols = new Float32Array(trailCount * 3);
+    this.trailVels = new Float32Array(trailCount * 3);
+    this.trailAges = new Float32Array(trailCount);
+    this.trailMaxAges = new Float32Array(trailCount);
+    this.trailBaseCols = new Float32Array(trailCount * 3);
+    for (let i = 0; i < trailCount; i++) {
+      this.trailAges[i] = 99;
+      this.trailMaxAges[i] = 1;
+    }
+    this.trailGeo = new THREE.BufferGeometry();
+    this.trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+    this.trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCols, 3));
+    this.trailMat = new THREE.PointsMaterial({
+      map: this.textures.particleGlow,
+      size: 1.05,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.trailPoints = new THREE.Points(this.trailGeo, this.trailMat);
+    this.trailPoints.frustumCulled = false;
+    scene.add(this.trailPoints);
+    this.syncEffectTier();
+
     this.buildRacers();
     this.resetGridPositions();
-
-    if (!this.isSoftwareGl) {
-      renderer.compile(scene, this.camera);
-    }
+    this.sceneReady = true;
+    this.precompileScene();
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
@@ -561,20 +650,107 @@ export class RaceEngine {
     this.keyLight.color.setHex(spec.keyColor);
     this.rimLight.color.setHex(spec.rimColor);
     this.dustMat.color.setHex(spec.dustColor);
+    this.warpMat.color.setHex(spec.dustColor);
 
+    this.rebuildTrackAndItems();
+
+    this.camInitialized = false;
+    this.hasPrevCamCarPos = false;
+    this.finishOrbitElapsed = 0;
+    this.rebuildGhosts();
+    this.resetGridPositions();
+    this.emitTelemetry();
+  }
+
+  private getTrackSignature(): string {
+    return `${this.courseKey}:${this.courseDetail}:${this.playerModelDetail}`;
+  }
+
+  private rebuildTrackAndItems(): void {
+    this.builtTrackSignature = this.getTrackSignature();
     this.itemSystem.dispose();
     this.scene.remove(this.track.group);
     this.track.dispose();
 
-    this.track = createTrack(this.courseKey, this.textures, this.isSoftwareGl, this.courseDetail);
+    this.track = createTrack(
+      this.courseKey,
+      this.textures,
+      this.isSoftwareGl,
+      this.courseDetail,
+      this.playerModelDetail
+    );
     this.scene.add(this.track.group);
-    this.itemSystem = new TrackItemSystem(this.scene, this.track, this.maxAnisotropy, this.textures);
+    this.itemSystem = new TrackItemSystem(
+      this.scene,
+      this.track,
+      this.maxAnisotropy,
+      this.textures,
+      this.playerModelDetail
+    );
     this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
+    if (this.sceneReady) {
+      this.precompileScene();
+    }
+  }
 
-    this.camInitialized = false;
-    this.rebuildGhosts();
-    this.resetGridPositions();
-    this.emitTelemetry();
+  private precompileScene(): void {
+    if (this.isSoftwareGl) return;
+    const prevWarp = this.warpLines.visible;
+    const prevTrail = this.trailPoints.visible;
+    const saved = this.racers.map((r) => ({
+      boost: r.model.boostAura.visible,
+      shield: r.model.shieldDome.visible,
+      glow: r.model.glowAura.visible,
+      hover: r.model.hoverHalo.visible,
+      spin: r.model.spinSparkRing.visible,
+    }));
+
+    for (const r of this.racers) {
+      r.model.boostAura.visible = true;
+      r.model.shieldDome.visible = true;
+      r.model.glowAura.visible = true;
+      r.model.hoverHalo.visible = true;
+      r.model.spinSparkRing.visible = true;
+    }
+    this.warpLines.visible = this.playerModelDetail !== 'standard';
+    this.trailPoints.visible = this.playerModelDetail !== 'standard';
+    this.itemSystem.prepareForPrecompile(true);
+
+    this.renderer.compile(this.scene, this.camera);
+
+    this.itemSystem.prepareForPrecompile(false);
+    this.warpLines.visible = prevWarp;
+    this.trailPoints.visible = prevTrail;
+    this.racers.forEach((r, i) => {
+      const s = saved[i];
+      if (!s) return;
+      r.model.boostAura.visible = s.boost;
+      r.model.shieldDome.visible = s.shield;
+      r.model.glowAura.visible = s.glow;
+      r.model.hoverHalo.visible = s.hover;
+      r.model.spinSparkRing.visible = s.spin;
+    });
+  }
+
+  private syncEffectTier(): void {
+    if (this.playerModelDetail === 'hero') {
+      this.warpGeo.setDrawRange(0, 96 * 2);
+      this.warpLines.visible = this.warpOpacity >= 0.005;
+      this.trailPoints.visible = true;
+      this.trailGeo.setDrawRange(0, 96);
+      this.trailMat.size = 1.15;
+    } else if (this.playerModelDetail === 'ultra') {
+      this.warpGeo.setDrawRange(0, 48 * 2);
+      this.warpLines.visible = this.warpOpacity >= 0.005;
+      this.trailPoints.visible = true;
+      this.trailGeo.setDrawRange(0, 56);
+      this.trailMat.size = 0.9;
+    } else {
+      this.warpOpacity = 0;
+      this.warpMat.opacity = 0;
+      this.warpLines.visible = false;
+      this.trailPoints.visible = false;
+    }
   }
 
   public setGameMode(mode: GameMode): void {
@@ -622,7 +798,9 @@ export class RaceEngine {
   public setPlayerModelDetail(detail: PlayerModelDetail): void {
     if (this.playerModelDetail === detail) return;
     this.playerModelDetail = detail;
+    this.syncEffectTier();
     if (this.phase === 'menu') {
+      this.rebuildTrackAndItems();
       this.buildRacers();
       this.resetGridPositions();
       this.emitTelemetry();
@@ -633,15 +811,7 @@ export class RaceEngine {
     if (this.courseDetail === detail) return;
     this.courseDetail = detail;
     if (this.phase === 'menu') {
-      this.itemSystem.dispose();
-      this.scene.remove(this.track.group);
-      this.track.dispose();
-
-      this.track = createTrack(this.courseKey, this.textures, this.isSoftwareGl, this.courseDetail);
-      this.scene.add(this.track.group);
-      this.itemSystem = new TrackItemSystem(this.scene, this.track, this.maxAnisotropy, this.textures);
-      this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
-
+      this.rebuildTrackAndItems();
       this.resetGridPositions();
       this.emitTelemetry();
     }
@@ -696,8 +866,13 @@ export class RaceEngine {
     }
     this.audio.init();
     this.keys = {};
-    this.itemSystem.resetDynamicHazards();
-    this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
+    if (this.builtTrackSignature !== this.getTrackSignature()) {
+      this.rebuildTrackAndItems();
+    } else {
+      this.itemSystem.resetDynamicHazards();
+      this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
+    }
+    this.resetExhaustTrail();
     this.phase = 'countdown';
     if (this.racers.length === 0 || this.builtRacersSignature !== this.getRacersSignature()) {
       this.buildRacers();
@@ -707,6 +882,7 @@ export class RaceEngine {
     this.resetGridPositions();
     this.countdownTimer = 3.2;
     this.finishCelebrationTimer = 0;
+    this.finishOrbitElapsed = 0;
     this.lastBeepStep = 4;
     this.raceElapsedMs = 0;
     this.eventNotice = null;
@@ -721,6 +897,7 @@ export class RaceEngine {
     this.isNewBestGhost = false;
     this.rankingPlacement = null;
     this.camInitialized = false;
+    this.hasPrevCamCarPos = false;
 
     this.nextQuizRowIndex = 0;
     this.quizGatesCleared = 0;
@@ -776,9 +953,15 @@ export class RaceEngine {
     this.phase = 'menu';
     this.keys = {};
     this.finishCelebrationTimer = 0;
+    this.finishOrbitElapsed = 0;
     this.audio.updateEngine(0, false, false);
-    this.itemSystem.resetDynamicHazards();
-    this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
+    if (this.builtTrackSignature !== this.getTrackSignature()) {
+      this.rebuildTrackAndItems();
+    } else {
+      this.itemSystem.resetDynamicHazards();
+      this.itemSystem.setShowItems(this.gameMode !== 'time_attack');
+    }
+    this.resetExhaustTrail();
     if (this.racers.length === 0 || this.builtRacersSignature !== this.getRacersSignature()) {
       this.buildRacers();
     } else {
@@ -786,6 +969,7 @@ export class RaceEngine {
     }
     this.resetGridPositions();
     this.camInitialized = false;
+    this.hasPrevCamCarPos = false;
     this.hitAlertSource = null;
     this.hitAlertTimer = 0;
     this.eventNotice = null;
@@ -846,10 +1030,23 @@ export class RaceEngine {
         secondary: 0xf59e0b,
         accent: 0xfbbf24,
         hex: '#F59E0B',
-        speedFactor: 1.0, // Ace top-speed rival
+        speedFactor: 1.012, // Rank tier a: Ace top-speed rival
         chaseScale: 1.0,
-        offset: -4.2,
+        offset: -5.2,
         itemPower: 0.95,
+      },
+      {
+        id: 'ai-4',
+        name: 'VORTEX-01',
+        chassisStyle: 'valkyrie',
+        body: 0x3b0764,
+        secondary: 0xe9d5ff,
+        accent: 0xa855f7,
+        hex: '#A855F7',
+        speedFactor: 0.984, // Rank tier 1: High-pace interceptor
+        chaseScale: 0.72,
+        offset: 5.2,
+        itemPower: 1.08,
       },
       {
         id: 'ai-2',
@@ -859,10 +1056,23 @@ export class RaceEngine {
         secondary: 0xef4444,
         accent: 0xf43f5e,
         hex: '#F43F5E',
-        speedFactor: 0.94, // Tactical item-specialist rival
-        chaseScale: 0.45,
-        offset: 4.2,
+        speedFactor: 0.958, // Rank tier b: Tactical item-specialist rival
+        chaseScale: 0.50,
+        offset: -8.6,
         itemPower: 1.18,
+      },
+      {
+        id: 'ai-5',
+        name: 'COBALT-V2',
+        chassisStyle: 'phantom',
+        body: 0x0c4a6e,
+        secondary: 0xe0f2fe,
+        accent: 0x38bdf8,
+        hex: '#38BDF8',
+        speedFactor: 0.934, // Rank tier 2: Mid-pack challenger
+        chaseScale: 0.34,
+        offset: 8.6,
+        itemPower: 1.02,
       },
       {
         id: 'ai-3',
@@ -872,10 +1082,23 @@ export class RaceEngine {
         secondary: 0xd1fae5,
         accent: 0x10b981,
         hex: '#10B981',
-        speedFactor: 0.905, // Steady cruiser rival
-        chaseScale: 0.25,
-        offset: -1.8,
+        speedFactor: 0.910, // Rank tier c: Steady cruiser rival
+        chaseScale: 0.22,
+        offset: -2.2,
         itemPower: 1.0,
+      },
+      {
+        id: 'ai-6',
+        name: 'ONYX-III',
+        chassisStyle: 'tempest',
+        body: 0x1c1917,
+        secondary: 0xfdba74,
+        accent: 0xfb923c,
+        hex: '#FB923C',
+        speedFactor: 0.888, // Rank tier 3: Rear-pack challenger
+        chaseScale: 0.14,
+        offset: 2.2,
+        itemPower: 0.92,
       },
     ];
 
@@ -948,7 +1171,8 @@ export class RaceEngine {
           castShadow,
           cfg.chassisStyle,
           null,
-          this.textures
+          this.textures,
+          'standard'
         );
         this.scene.add(model.root);
         this.racers.push({
@@ -961,8 +1185,8 @@ export class RaceEngine {
           headingQuat: new THREE.Quaternion(),
           yawAngle: 0,
           speed: 0,
-          s: 0.997 - idx * 0.0015,
-          prevS: 0.997 - idx * 0.0015,
+          s: 0.9975 - idx * 0.0015,
+          prevS: 0.9975 - idx * 0.0015,
           lateral: cfg.offset,
           lateralVel: 0,
           lap: 1,
@@ -998,6 +1222,9 @@ export class RaceEngine {
     }
 
     this.rebuildGhosts();
+    if (this.sceneReady) {
+      this.precompileScene();
+    }
   }
 
   private disposeGhostModels(): void {
@@ -1043,7 +1270,8 @@ export class RaceEngine {
         false,
         spec.chassisStyle,
         0.38,
-        this.textures
+        this.textures,
+        'standard'
       );
       model.root.visible = isRaceView && this.showBestGhost;
       this.scene.add(model.root);
@@ -1060,7 +1288,8 @@ export class RaceEngine {
         false,
         spec.chassisStyle,
         0.26,
-        this.textures
+        this.textures,
+        'standard'
       );
       model.root.visible = isRaceView && this.showLastGhost;
       this.scene.add(model.root);
@@ -1073,10 +1302,13 @@ export class RaceEngine {
       this.gameMode === 'time_attack'
         ? [{ s: 0.994, lat: 0 }]
         : [
-            { s: 0.9925, lat: 3.2 }, // Player starts P4
-            { s: 0.997, lat: -3.2 }, // AI 1
-            { s: 0.9955, lat: 3.2 }, // AI 2
-            { s: 0.994, lat: -3.2 }, // AI 3
+            { s: 0.9885, lat: 0 }, // Player starts P7 (back of the grid)
+            { s: 0.9975, lat: -4.2 }, // AI a (P1)
+            { s: 0.9960, lat: 4.2 }, // AI 1 (P2)
+            { s: 0.9945, lat: -4.2 }, // AI b (P3)
+            { s: 0.9930, lat: 4.2 }, // AI 2 (P4)
+            { s: 0.9915, lat: -4.2 }, // AI c (P5)
+            { s: 0.9900, lat: 4.2 }, // AI 3 (P6)
           ];
 
     this.racers.forEach((r, idx) => {
@@ -1437,9 +1669,10 @@ export class RaceEngine {
     );
     this.keyLight.target.position.copy(this.playerRacer.pos);
 
-    // Stream speed dust particles relative to camera
+    // Stream speed dust particles, warp streaks & exhaust sparks relative to camera/player
     this.dustMat.size = playerAccelerating || this.phase === 'finishing' ? 1.18 : 0.75;
-    this.updateSpeedDust();
+    this.updateSpeedDust(dt, playerAccelerating || this.phase === 'finishing');
+    this.updateExhaustTrail(dt, playerAccelerating || this.phase === 'finishing');
 
     // Camera & Audio
     this.updateRaceCamera(dt, playerAccelerating || this.phase === 'finishing');
@@ -1731,38 +1964,38 @@ export class RaceEngine {
       if (isHard) {
         if (gap > 0.06) {
           chaseExcess = 0.24;
-        } else if (gap > 0.01) {
-          chaseExcess = THREE.MathUtils.clamp(0.04 + gap * 4.2, 0.04, 0.22);
+        } else if (gap > 0.008) {
+          chaseExcess = THREE.MathUtils.clamp(0.05 + gap * 4.0, 0.05, 0.22);
         }
       } else {
-        if (gap > 0.08) {
-          chaseExcess = 0.15;
-        } else if (gap > 0.015) {
-          chaseExcess = THREE.MathUtils.clamp(0.02 + gap * 2.2, 0.02, 0.14);
+        if (gap > 0.06) {
+          chaseExcess = 0.20;
+        } else if (gap > 0.008) {
+          chaseExcess = THREE.MathUtils.clamp(0.04 + gap * 3.0, 0.04, 0.19);
         }
       }
-    } else if (!this.playerRacer.finished && gap > 0.015) {
+    } else if (!this.playerRacer.finished && gap > 0.012) {
       chaseExcess = isHard
-        ? THREE.MathUtils.clamp(0.04 + gap * 3.0, 0.04, 0.18)
-        : THREE.MathUtils.clamp(0.01 + gap * 1.8, 0.01, 0.10);
+        ? THREE.MathUtils.clamp(0.03 + gap * 2.4, 0.03, 0.15)
+        : THREE.MathUtils.clamp(0.02 + gap * 2.0, 0.02, 0.12);
     }
 
-    // Never wait below 1.00; only the Ace rival gets full chase pressure while pack rivals hold distinct paces
+    // Never wait below 1.00; each rival preserves its distinct pace tier (a > 1 > b > 2 > c > 3)
     const rubberBand = (isHard ? 1.01 : 1.0) + chaseExcess * r.aiChaseScale;
 
-    // Distinct rival archetypes: SOLARIS-7 (~458 km/h Ace), CRIMSON-IX (~430 km/h Item), AERO-TITAN (~415 km/h Steady)
-    const hardAiExtra = isHard ? 1.045 : 1.0;
-    const baseAiSpeed = (458 / 3.6) * classMultiplier * hardAiExtra;
+    // Distinct 6-rival pack tiers: a (SOLARIS-7) > 1 (VORTEX-01) > b (CRIMSON-IX) > 2 (COBALT-V2) > c (AERO-TITAN) > 3 (ONYX-III)
+    const hardAiExtra = isHard ? 1.025 : 1.0;
+    const baseAiSpeed = (460 / 3.6) * classMultiplier * hardAiExtra;
     const playerFollowCap =
-      isHard && !isFinalStretch && gap > 0.012 && r.aiChaseScale >= 0.8
-        ? Math.max(baseAiSpeed, this.playerRacer.speed * 1.08)
+      !isFinalStretch && gap > 0.01 && r.aiChaseScale >= 0.7
+        ? Math.max(baseAiSpeed, this.playerRacer.speed * (isHard ? 1.08 : 1.05))
         : baseAiSpeed;
 
     const missSurgeMult =
       !r.isPlayer && !r.finished && this.aiMissSurgeTimer > 0
         ? isHard
-          ? 1.12
-          : 1.09
+          ? 1.045
+          : 1.055
         : 1.0;
     const glowMult = r.glowBoostTimer > 0 ? 1.16 : 1.0;
     const hoverMult = r.hoverGlideTimer > 0 ? 1.10 : 1.0;
@@ -1781,7 +2014,7 @@ export class RaceEngine {
       glowMult *
       hoverMult;
 
-    const speedDamp = !isFinalStretch && gap > 0.025 ? 3.2 : 1.8;
+    const speedDamp = !isFinalStretch && gap > 0.02 ? 3.2 : 1.8;
     r.speed = THREE.MathUtils.damp(r.speed, targetMax, speedDamp, dt);
 
     // AI can only use an item it picked up when crossing an item gate (max 1 stock, never before Gate 1)
@@ -1843,7 +2076,11 @@ export class RaceEngine {
       latDamp,
       dt
     );
-    r.lateral += r.lateralVel * dt;
+    r.lateral = THREE.MathUtils.clamp(
+      r.lateral + r.lateralVel * dt,
+      -(this.track.halfWidth - 1.6),
+      this.track.halfWidth - 1.6
+    );
 
     r.prevS = r.s;
     r.s = (((r.s + (r.speed * dt) / this.track.totalLength) % 1) + 1) % 1;
@@ -1978,21 +2215,45 @@ export class RaceEngine {
   private checkTrackPickups(r: RacerState): void {
     if (this.phase !== 'racing' || r.finished) return;
 
-    // AI racers pick up at most 1 item strictly when passing through an item gate
+    // AI racers pick up at most 1 item strictly when passing through an item gate (rebalanced for 6-AI grid)
     if (!r.isPlayer) {
       for (const row of this.itemSystem.rows) {
         if (this.didCrossS(r.prevS, r.s, row.s)) {
           const gateKey = `${r.lap}-${row.rowIndex}`;
           if (r.aiLastGateKey !== gateKey) {
             r.aiLastGateKey = gateKey;
-            const isFinalLapLate = r.lap >= this.getTotalLaps() && row.rowIndex >= 0;
-            const pool: SubItemType[] = isFinalLapLate
-              ? ['boost', 'glow_boost', 'hover_glide', 'shield', 'spread_missile']
-              : ['glow_boost', 'hover_glide', 'spread_missile', 'laser', 'leader_bomb', 'mine', 'emp'];
-            // Stock limit = 1 (overwrites any unused previous item)
-            r.heldItem = pool[Math.floor(Math.random() * pool.length)];
-            r.heldItemHoldTime = 0;
-            r.aiItemCooldown = 1.6 + Math.random() * 3.0;
+            if (Math.random() <= 0.68) {
+              const isFinalLapLate = r.lap >= this.getTotalLaps() && row.rowIndex >= 0;
+              const allowBomb = this.itemSystem.bombStrikes.length === 0;
+              const pool: SubItemType[] = isFinalLapLate
+                ? ['boost', 'glow_boost', 'hover_glide', 'shield', 'spread_missile']
+                : allowBomb
+                  ? [
+                      'boost',
+                      'glow_boost',
+                      'hover_glide',
+                      'shield',
+                      'spread_missile',
+                      'laser',
+                      'leader_bomb',
+                      'mine',
+                      'emp',
+                    ]
+                  : [
+                      'boost',
+                      'glow_boost',
+                      'hover_glide',
+                      'shield',
+                      'spread_missile',
+                      'laser',
+                      'mine',
+                      'emp',
+                    ];
+              // Stock limit = 1 (overwrites any unused previous item)
+              r.heldItem = pool[Math.floor(Math.random() * pool.length)];
+              r.heldItemHoldTime = 0;
+              r.aiItemCooldown = 1.8 + Math.random() * 3.2;
+            }
           }
         }
       }
@@ -2119,11 +2380,11 @@ export class RaceEngine {
       this.audio.playBoostPad();
       this.track.sampleAtS(r.s, _sample);
       const bigBoost = boostLaneActive || this.quizStreak >= 2 || manualMaxed;
-      this.itemSystem.spawnDashRings(
+      this.itemSystem.spawnGateCollectBurst(
         r.pos,
         _sample.tangent,
         _sample.up,
-        bigBoost ? 0xf59e0b : 0x22d3ee,
+        choice.itemKind,
         bigBoost
       );
 
@@ -2171,10 +2432,11 @@ export class RaceEngine {
       }
       this.quizFeedbackTimer = 8.0;
     } else {
-      // Wrong answer: reset streak, preserve manualGauge, and covertly surge AI rivals briefly
+      // Wrong answer: reset streak, preserve manualGauge, and scale penalty cleanly by race length (2-lap vs 3-lap)
       this.quizStreak = 0;
-      const surgeAdd = this.speedClass === 'hard' ? 7.5 : 6.0;
-      this.aiMissSurgeTimer = Math.min(11.0, this.aiMissSurgeTimer + surgeAdd);
+      const lapPenaltyScale = this.getTotalLaps() <= 2 ? 0.60 : 1.0;
+      const surgeAdd = (this.speedClass === 'hard' ? 3.0 : 3.6) * lapPenaltyScale;
+      this.aiMissSurgeTimer = Math.min(7.0, this.aiMissSurgeTimer + surgeAdd);
       this.missedQuestions.push({
         termId: quiz.targetTerm.term.id,
         termName: correctChoice.term.name,
@@ -2186,8 +2448,8 @@ export class RaceEngine {
       });
 
       const penalty = HIDDEN_WRONG_PENALTY[this.machineId] ?? HIDDEN_WRONG_PENALTY.phantom;
-      r.hitSpinTimer = penalty.spinDur;
-      r.quizPenaltyTimer = penalty.penaltyDur;
+      r.hitSpinTimer = penalty.spinDur * lapPenaltyScale;
+      r.quizPenaltyTimer = penalty.penaltyDur * lapPenaltyScale;
       r.speed *= penalty.speedMult;
       r.accelSurgeTimer = 0;
       r.superTurboTimer = 0;
@@ -2556,7 +2818,16 @@ export class RaceEngine {
         if (r.accelSurgeTimer < 0.85) {
           r.accelSurgeTimer = 1.35;
           this.track.sampleAtS(r.s, _sample);
-          this.itemSystem.spawnDashRings(r.pos, _sample.tangent, _sample.up, 0x38bdf8, false);
+          this.itemSystem.spawnDashRings(
+            r.pos,
+            _sample.tangent,
+            _sample.up,
+            0x38bdf8,
+            this.playerModelDetail === 'hero'
+          );
+          if (this.playerModelDetail === 'hero') {
+            this.itemSystem.spawnHitBurst(r.pos, _sample.up, 0x38bdf8, 0.72);
+          }
           if (r.isPlayer) {
             this.audio.playBoostPad();
           }
@@ -2575,6 +2846,9 @@ export class RaceEngine {
           r.hoverGlideDuration = padFloatDur;
           this.track.sampleAtS(r.s, _sample);
           this.itemSystem.spawnShockwave(r.pos, _sample.up, 0x2dd4bf, 10, 0.45);
+          if (this.playerModelDetail !== 'standard') {
+            this.itemSystem.spawnShockwave(r.pos, _sample.up, 0x99f6e4, 15, 0.62);
+          }
           if (r.isPlayer) {
             this.audio.playHoverGlide();
             this.pushEventNotice('AERO FLOAT PAD!');
@@ -2622,7 +2896,9 @@ export class RaceEngine {
         r.finishTimeMs = exactCrossMs;
         if (r.isPlayer) {
           this.phase = 'finishing';
-          this.finishCelebrationTimer = 1.25;
+          this.finishCelebrationTimer = 2.25;
+          this.finishOrbitElapsed = 0;
+          this.finishOrbitDir = r.lateral >= 0 ? 1 : -1;
           this.activeQuiz = null;
           this.quizLanesRevealed = false;
           this.hitAlertSource = null;
@@ -2809,7 +3085,7 @@ export class RaceEngine {
     r.model.hoverHalo.visible = hoverActive || r.hoverLift > 0.2;
     if (r.model.hoverHalo.visible) {
       const haloPulse = 0.9 + Math.sin(r.hoverPhase * 5) * 0.16;
-      r.model.hoverHalo.scale.set(haloPulse, haloPulse, 1);
+      r.model.hoverHalo.scale.set(haloPulse, 1, haloPulse);
     }
 
     const spinning = r.hitSpinTimer > 0;
@@ -2868,39 +3144,83 @@ export class RaceEngine {
   private updateRaceCamera(dt: number, accelerating: boolean): void {
     const r = this.playerRacer;
     this.track.sampleAtS(r.s, _sample);
-    // Forward vector of car (+Z local -> world), blended slightly with track tangent so camera stays cleanly behind rear
+    // Forward vector of car (+Z local -> world), blended slightly with track tangent so camera stays cleanly aligned
     _vA.set(0, 0, 1).applyQuaternion(r.headingQuat).lerp(_sample.tangent, 0.35).normalize();
     // Up vector of track/car (+Y local -> world)
     _vB.set(0, 1, 0).applyQuaternion(r.headingQuat).normalize();
+    _vLeft.crossVectors(_vB, _vA).normalize();
 
     const isFinishSweep = this.phase === 'finishing' || this.phase === 'finished';
-    const backDist = isFinishSweep ? 11.4 : 9.4;
-    const heightDist = isFinishSweep ? 4.4 : 3.85;
-    const lookAhead = 18;
+    let targetFov = 62 + THREE.MathUtils.clamp(r.speed / 120, 0, 1.2) * 12 + (accelerating ? 9 : 0);
 
-    _vC.copy(r.pos).addScaledVector(_vA, -backDist).addScaledVector(_vB, heightDist);
     if (isFinishSweep) {
-      // Gentle cinematic lateral offset on finish victory lap
-      _vLeft.crossVectors(_vB, _vA).normalize();
-      _vC.addScaledVector(_vLeft, 3.6);
-    }
-    _vD.copy(r.pos).addScaledVector(_vA, lookAhead).addScaledVector(_vB, 1.25);
+      this.finishOrbitElapsed += dt;
+      const sweepDuration = 1.75;
+      const sweepT = THREE.MathUtils.clamp(this.finishOrbitElapsed / sweepDuration, 0, 1);
+      const ease = sweepT * sweepT * (3 - 2 * sweepT);
 
-    if (!this.camInitialized) {
-      this.camPos.copy(_vC);
-      this.camLook.copy(_vD);
-      this.camInitialized = true;
+      // Orbit smoothly from directly behind (PI) around the track-center side to a front hero shot (0.24 rad -> gentle sway)
+      const orbitAngle =
+        this.finishOrbitElapsed <= sweepDuration
+          ? THREE.MathUtils.lerp(Math.PI, 0.24, ease)
+          : 0.24 * Math.cos((this.finishOrbitElapsed - sweepDuration) * 0.72);
+      const sidePinch = Math.abs(Math.sin(orbitAngle));
+      const orbitDist = THREE.MathUtils.lerp(9.4, 9.8, ease) - sidePinch * 2.1;
+      const heightDist = THREE.MathUtils.lerp(3.85, 2.35 + r.hoverLift * 0.55, ease);
+
+      _vC
+        .copy(r.pos)
+        .addScaledVector(_vA, Math.cos(orbitAngle) * orbitDist)
+        .addScaledVector(_vLeft, Math.sin(orbitAngle) * orbitDist * this.finishOrbitDir)
+        .addScaledVector(_vB, heightDist);
+
+      const lookBlend = Math.min(1, ease * 1.4);
+      _vD
+        .copy(r.pos)
+        .addScaledVector(_vA, THREE.MathUtils.lerp(18, 0.45, lookBlend))
+        .addScaledVector(_vB, THREE.MathUtils.lerp(1.25, 1.15 + r.hoverLift * 0.65, lookBlend));
+
+      targetFov = THREE.MathUtils.lerp(66, 54, ease);
+
+      if (!this.camInitialized) {
+        this.camPos.copy(_vC);
+        this.camLook.copy(_vD);
+        this.camInitialized = true;
+      } else {
+        // Carry camera along the car's world displacement so high-speed front framing never clips into the nose
+        if (this.hasPrevCamCarPos) {
+          _vE.subVectors(r.pos, this.prevCamCarPos);
+          this.camPos.add(_vE);
+          this.camLook.add(_vE);
+        }
+        this.camPos.lerp(_vC, 1 - Math.exp(-7.5 * dt));
+        this.camLook.lerp(_vD, 1 - Math.exp(-9.5 * dt));
+      }
     } else {
-      this.camPos.lerp(_vC, 1 - Math.exp(-12 * dt));
-      this.camLook.lerp(_vD, 1 - Math.exp(-14 * dt));
+      const backDist = 9.4;
+      const heightDist = 3.85;
+      const lookAhead = 18;
+
+      _vC.copy(r.pos).addScaledVector(_vA, -backDist).addScaledVector(_vB, heightDist);
+      _vD.copy(r.pos).addScaledVector(_vA, lookAhead).addScaledVector(_vB, 1.25);
+
+      if (!this.camInitialized) {
+        this.camPos.copy(_vC);
+        this.camLook.copy(_vD);
+        this.camInitialized = true;
+      } else {
+        this.camPos.lerp(_vC, 1 - Math.exp(-12 * dt));
+        this.camLook.lerp(_vD, 1 - Math.exp(-14 * dt));
+      }
     }
+
+    this.prevCamCarPos.copy(r.pos);
+    this.hasPrevCamCarPos = true;
 
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
 
     // Dynamic FOV widening with speed & boost acceleration item
-    const speedRatio = THREE.MathUtils.clamp(r.speed / 120, 0, 1.2);
-    const targetFov = 62 + speedRatio * 12 + (accelerating ? 9 : 0);
     this.camFov = THREE.MathUtils.damp(this.camFov, targetFov, 7, dt);
     if (Math.abs(this.camFov - this.camera.fov) > 0.002) {
       this.camera.fov = this.camFov;
@@ -2908,7 +3228,115 @@ export class RaceEngine {
     }
   }
 
-  private updateSpeedDust(): void {
+  private resetExhaustTrail(): void {
+    this.trailHasActive = false;
+    this.warpOpacity = 0;
+    this.warpMat.opacity = 0;
+    this.warpLines.visible = false;
+    const posAttr = this.trailGeo.attributes.position as THREE.BufferAttribute;
+    const colAttr = this.trailGeo.attributes.color as THREE.BufferAttribute;
+    (posAttr.array as Float32Array).fill(0);
+    (colAttr.array as Float32Array).fill(0);
+    for (let i = 0; i < this.trailAges.length; i++) {
+      this.trailAges[i] = 99;
+      this.trailMaxAges[i] = 1;
+    }
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+  }
+
+  private updateExhaustTrail(dt: number, accelerating: boolean): void {
+    if (!this.trailPoints.visible || !this.playerRacer) return;
+    const r = this.playerRacer;
+    const boosting = accelerating || r.accelSurgeTimer > 0 || r.superTurboTimer > 0;
+    const glowing = r.glowBoostTimer > 0;
+    if (!boosting && !glowing && !this.trailHasActive) {
+      return;
+    }
+
+    const activeMax = this.playerModelDetail === 'hero' ? 96 : 56;
+    const posAttr = this.trailGeo.attributes.position as THREE.BufferAttribute;
+    const colAttr = this.trailGeo.attributes.color as THREE.BufferAttribute;
+    const posArr = posAttr.array as Float32Array;
+    const colArr = colAttr.array as Float32Array;
+
+    const hovering = r.hoverGlideTimer > 0;
+    const speedRatio = THREE.MathUtils.clamp(r.speed / 100, 0, 1.3);
+
+    if (boosting || glowing) {
+      const spawns = this.playerModelDetail === 'hero' ? (boosting ? 3 : 2) : boosting ? 2 : 1;
+      _vA.set(0, 0, 1).applyQuaternion(r.headingQuat);
+      _vB.set(0, 1, 0).applyQuaternion(r.headingQuat);
+      _vLeft.set(1, 0, 0).applyQuaternion(r.headingQuat);
+
+      for (let s = 0; s < spawns; s++) {
+        const idx = this.trailCursor % activeMax;
+        this.trailCursor = (this.trailCursor + 1) % activeMax;
+
+        const isWingtip = s === 2 || (!boosting && s === 1 && hovering);
+        const sideSign = (idx % 2 === 0 ? 1 : -1) * (isWingtip ? 1.55 : 0.44);
+        const liftY = 0.8 + r.hoverLift + (isWingtip ? 0.06 : 0.14);
+
+        posArr[idx * 3] = r.pos.x - _vA.x * 2.55 + _vLeft.x * sideSign + _vB.x * liftY;
+        posArr[idx * 3 + 1] = r.pos.y - _vA.y * 2.55 + _vLeft.y * sideSign + _vB.y * liftY;
+        posArr[idx * 3 + 2] = r.pos.z - _vA.z * 2.55 + _vLeft.z * sideSign + _vB.z * liftY;
+
+        this.trailVels[idx * 3] = -_vA.x * (6 + speedRatio * 5) + (Math.random() - 0.5) * 2.4;
+        this.trailVels[idx * 3 + 1] = -_vA.y * (6 + speedRatio * 5) + 0.8 + (Math.random() - 0.5) * 1.4;
+        this.trailVels[idx * 3 + 2] = -_vA.z * (6 + speedRatio * 5) + (Math.random() - 0.5) * 2.4;
+
+        this.trailAges[idx] = 0;
+        this.trailMaxAges[idx] = boosting ? 0.42 : 0.3;
+
+        if (glowing) {
+          this.trailBaseCols[idx * 3] = 1.0;
+          this.trailBaseCols[idx * 3 + 1] = 0.85;
+          this.trailBaseCols[idx * 3 + 2] = 0.25;
+        } else if (hovering) {
+          this.trailBaseCols[idx * 3] = 0.2;
+          this.trailBaseCols[idx * 3 + 1] = 0.95;
+          this.trailBaseCols[idx * 3 + 2] = 0.82;
+        } else if (r.superTurboTimer > 0) {
+          this.trailBaseCols[idx * 3] = 1.0;
+          this.trailBaseCols[idx * 3 + 1] = 0.68;
+          this.trailBaseCols[idx * 3 + 2] = 0.18;
+        } else if (boosting) {
+          this.trailBaseCols[idx * 3] = 0.32;
+          this.trailBaseCols[idx * 3 + 1] = 0.86;
+          this.trailBaseCols[idx * 3 + 2] = 1.0;
+        } else {
+          this.trailBaseCols[idx * 3] = 0.18;
+          this.trailBaseCols[idx * 3 + 1] = 0.62;
+          this.trailBaseCols[idx * 3 + 2] = 0.95;
+        }
+      }
+    }
+
+    let anyAlive = false;
+    for (let i = 0; i < activeMax; i++) {
+      this.trailAges[i] += dt;
+      const life = 1 - this.trailAges[i] / this.trailMaxAges[i];
+      if (life > 0) {
+        anyAlive = true;
+        posArr[i * 3] += this.trailVels[i * 3] * dt;
+        posArr[i * 3 + 1] += this.trailVels[i * 3 + 1] * dt;
+        posArr[i * 3 + 2] += this.trailVels[i * 3 + 2] * dt;
+        const fade = life * life;
+        colArr[i * 3] = this.trailBaseCols[i * 3] * fade;
+        colArr[i * 3 + 1] = this.trailBaseCols[i * 3 + 1] * fade;
+        colArr[i * 3 + 2] = this.trailBaseCols[i * 3 + 2] * fade;
+      } else {
+        colArr[i * 3] = 0;
+        colArr[i * 3 + 1] = 0;
+        colArr[i * 3 + 2] = 0;
+      }
+    }
+    this.trailHasActive = anyAlive;
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+  }
+
+  private updateSpeedDust(dt: number, accelerating = false): void {
     const posAttr = this.dustGeo.attributes.position as THREE.BufferAttribute;
     const arr = posAttr.array as Float32Array;
     const cx = this.camera.position.x;
@@ -2928,6 +3356,63 @@ export class RaceEngine {
     }
     posAttr.needsUpdate = true;
     this.dustMat.opacity = THREE.MathUtils.clamp(0.18 + (this.playerRacer.speed / 110) * 0.6, 0.15, 0.85);
+
+    if (this.playerModelDetail !== 'standard') {
+      const speedNorm = THREE.MathUtils.clamp((this.playerRacer.speed - 32) / 85, 0, 1.3);
+      const targetOpacity = accelerating
+        ? THREE.MathUtils.clamp(
+            speedNorm * (this.playerModelDetail === 'hero' ? 0.56 : 0.36),
+            0.2,
+            0.62
+          )
+        : 0;
+      const safeDt = dt > 0 ? dt : 0.016;
+      this.warpOpacity = THREE.MathUtils.damp(
+        this.warpOpacity,
+        targetOpacity,
+        accelerating ? 12 : 7,
+        safeDt
+      );
+
+      if (this.warpOpacity >= 0.005) {
+        this.warpLines.visible = true;
+        const streakLen = 2.4 + speedNorm * (this.playerModelDetail === 'hero' ? 9.5 : 6.8);
+        _vA.set(0, 0, 1).applyQuaternion(this.playerRacer.headingQuat);
+        const wAttr = this.warpGeo.attributes.position as THREE.BufferAttribute;
+        const wArr = wAttr.array as Float32Array;
+        const activeStreaks = this.playerModelDetail === 'hero' ? 96 : 48;
+        const wBox = 35;
+
+        for (let i = 0; i < activeStreaks; i++) {
+          let wx = this.warpSeeds[i * 3];
+          let wy = this.warpSeeds[i * 3 + 1];
+          let wz = this.warpSeeds[i * 3 + 2];
+
+          if (wx - cx > wBox) wx -= wBox * 2;
+          else if (wx - cx < -wBox) wx += wBox * 2;
+          if (wy - cy > 14) wy -= 28;
+          else if (wy - cy < -14) wy += 28;
+          if (wz - cz > wBox) wz -= wBox * 2;
+          else if (wz - cz < -wBox) wz += wBox * 2;
+
+          this.warpSeeds[i * 3] = wx;
+          this.warpSeeds[i * 3 + 1] = wy;
+          this.warpSeeds[i * 3 + 2] = wz;
+
+          wArr[i * 6] = wx;
+          wArr[i * 6 + 1] = wy;
+          wArr[i * 6 + 2] = wz;
+          wArr[i * 6 + 3] = wx - _vA.x * streakLen;
+          wArr[i * 6 + 4] = wy - _vA.y * streakLen;
+          wArr[i * 6 + 5] = wz - _vA.z * streakLen;
+        }
+        wAttr.needsUpdate = true;
+        this.warpMat.opacity = this.warpOpacity;
+      } else {
+        this.warpLines.visible = false;
+        this.warpMat.opacity = 0;
+      }
+    }
   }
 
   private getTotalProgress(r: RacerState): number {
@@ -3171,6 +3656,10 @@ export class RaceEngine {
     this.textures.dispose();
     this.dustGeo.dispose();
     this.dustMat.dispose();
+    this.warpGeo.dispose();
+    this.warpMat.dispose();
+    this.trailGeo.dispose();
+    this.trailMat.dispose();
     this.envMap.dispose();
     this.audio.dispose();
 

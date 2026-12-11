@@ -272,74 +272,135 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   cornerChevronTexture.wrapS = THREE.ClampToEdgeWrapping;
   cornerChevronTexture.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 5d. Start / Finish Gantry Overhead Banner (512x128)
+  // 5d. Start / Finish Gantry Overhead Banner (1024x256)
   const gbCanvas = document.createElement('canvas');
-  gbCanvas.width = 512;
-  gbCanvas.height = 128;
+  gbCanvas.width = 1024;
+  gbCanvas.height = 256;
   const gbCtx = gbCanvas.getContext('2d')!;
-  gbCtx.fillStyle = '#070b14';
-  gbCtx.fillRect(0, 0, 512, 128);
-  gbCtx.strokeStyle = '#22d3ee';
-  gbCtx.lineWidth = 4;
-  gbCtx.strokeRect(4, 4, 504, 120);
-  // Diagonal racing accent bars on ends
-  for (let i = 0; i < 4; i++) {
-    gbCtx.fillStyle = i % 2 === 0 ? '#06b6d4' : '#f59e0b';
-    gbCtx.fillRect(14 + i * 14, 16, 8, 96);
-    gbCtx.fillRect(490 - i * 14, 16, 8, 96);
+  const gbGrad = gbCtx.createLinearGradient(0, 0, 0, 256);
+  gbGrad.addColorStop(0, '#040814');
+  gbGrad.addColorStop(0.5, '#0b152a');
+  gbGrad.addColorStop(1, '#050914');
+  gbCtx.fillStyle = gbGrad;
+  gbCtx.fillRect(0, 0, 1024, 256);
+
+  // Subtle horizontal telemetry scanlines
+  gbCtx.fillStyle = 'rgba(56, 189, 248, 0.05)';
+  for (let sy = 8; sy < 256; sy += 8) {
+    gbCtx.fillRect(0, sy, 1024, 2);
   }
+
+  // Outer glowing border + corner brackets
+  gbCtx.strokeStyle = '#22d3ee';
+  gbCtx.lineWidth = 6;
+  gbCtx.strokeRect(8, 8, 1008, 240);
+  gbCtx.strokeStyle = 'rgba(245, 158, 11, 0.7)';
+  gbCtx.lineWidth = 3;
+  gbCtx.strokeRect(18, 18, 988, 220);
+
+  // Diagonal racing accent bars on ends
+  for (let i = 0; i < 5; i++) {
+    gbCtx.fillStyle = i % 2 === 0 ? '#06b6d4' : '#f59e0b';
+    gbCtx.fillRect(32 + i * 24, 34, 13, 188);
+    gbCtx.fillRect(979 - i * 24, 34, 13, 188);
+  }
+  gbCtx.shadowColor = '#22d3ee';
+  gbCtx.shadowBlur = 18;
   gbCtx.fillStyle = '#f8fafc';
-  gbCtx.font = 'bold 38px "Chakra Petch", sans-serif';
+  gbCtx.font = 'bold 78px "Chakra Petch", sans-serif';
   gbCtx.textAlign = 'center';
   gbCtx.textBaseline = 'middle';
-  gbCtx.fillText('HYPERION GP', 256, 52);
+  gbCtx.fillText('HYPERION GP', 512, 102);
+  gbCtx.shadowBlur = 0;
   gbCtx.fillStyle = '#38bdf8';
-  gbCtx.font = 'bold 16px "Chakra Petch", sans-serif';
-  gbCtx.fillText('ANTI-GRAVITY GRAND PRIX // START GRID', 256, 94);
+  gbCtx.font = 'bold 28px "Chakra Petch", sans-serif';
+  gbCtx.fillText('ANTI-GRAVITY GRAND PRIX // START GRID', 512, 186);
   const gantryBannerTexture = register(new THREE.CanvasTexture(gbCanvas), true);
   gantryBannerTexture.wrapS = THREE.ClampToEdgeWrapping;
   gantryBannerTexture.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 5e. Quiz Gate Holographic Floor Pad (256x256)
+  // 5e. Quiz Gate Holographic Floor Pad (512x512)
   const gpCanvas = document.createElement('canvas');
-  gpCanvas.width = 256;
-  gpCanvas.height = 256;
+  gpCanvas.width = 512;
+  gpCanvas.height = 512;
   const gpCtx = gpCanvas.getContext('2d')!;
-  gpCtx.clearRect(0, 0, 256, 256);
-  gpCtx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-  gpCtx.fillRect(12, 12, 232, 232);
+  gpCtx.clearRect(0, 0, 512, 512);
+  const gpRad = gpCtx.createRadialGradient(256, 256, 40, 256, 256, 240);
+  gpRad.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
+  gpRad.addColorStop(0.6, 'rgba(255, 255, 255, 0.14)');
+  gpRad.addColorStop(1, 'rgba(255, 255, 255, 0.03)');
+  gpCtx.fillStyle = gpRad;
+  gpCtx.fillRect(20, 20, 472, 472);
+
   gpCtx.strokeStyle = '#ffffff';
-  gpCtx.lineWidth = 8;
-  gpCtx.strokeRect(14, 14, 228, 228);
-  gpCtx.lineWidth = 4;
+  gpCtx.lineWidth = 12;
+  gpCtx.strokeRect(24, 24, 464, 464);
+
+  // Corner L-brackets
+  gpCtx.lineWidth = 16;
+  const br = 56;
+  [
+    [16, 16, 1, 1],
+    [496, 16, -1, 1],
+    [16, 496, 1, -1],
+    [496, 496, -1, -1],
+  ].forEach(([cx, cy, sx, sy]) => {
+    gpCtx.beginPath();
+    gpCtx.moveTo(cx, cy + sy * br);
+    gpCtx.lineTo(cx, cy);
+    gpCtx.lineTo(cx + sx * br, cy);
+    gpCtx.stroke();
+  });
+
+  // Concentric emitter rings + ticks
+  gpCtx.lineWidth = 7;
   gpCtx.beginPath();
-  gpCtx.arc(128, 128, 76, 0, Math.PI * 2);
+  gpCtx.arc(256, 256, 168, 0, Math.PI * 2);
   gpCtx.stroke();
+  gpCtx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  gpCtx.lineWidth = 4;
+  gpCtx.setLineDash([16, 14]);
   gpCtx.beginPath();
-  gpCtx.moveTo(64, 152);
-  gpCtx.lineTo(128, 86);
-  gpCtx.lineTo(192, 152);
+  gpCtx.arc(256, 256, 132, 0, Math.PI * 2);
+  gpCtx.stroke();
+  gpCtx.setLineDash([]);
+
+  // Crisp forward double chevron
+  gpCtx.strokeStyle = '#ffffff';
+  gpCtx.lineWidth = 14;
+  gpCtx.beginPath();
+  gpCtx.moveTo(132, 316);
+  gpCtx.lineTo(256, 188);
+  gpCtx.lineTo(380, 316);
+  gpCtx.moveTo(164, 366);
+  gpCtx.lineTo(256, 272);
+  gpCtx.lineTo(348, 366);
   gpCtx.stroke();
   const gatePadTexture = register(new THREE.CanvasTexture(gpCanvas), true);
   gatePadTexture.wrapS = THREE.ClampToEdgeWrapping;
   gatePadTexture.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 5f. Quiz Gate Approach Runway Guide Chevrons (128x256, seamless repeat)
+  // 5f. Quiz Gate Approach Runway Guide Chevrons (256x512, seamless repeat)
   const arCanvas = document.createElement('canvas');
-  arCanvas.width = 128;
-  arCanvas.height = 256;
+  arCanvas.width = 256;
+  arCanvas.height = 512;
   const arCtx = arCanvas.getContext('2d')!;
-  arCtx.clearRect(0, 0, 128, 256);
-  arCtx.fillStyle = 'rgba(14, 165, 233, 0.16)';
-  arCtx.fillRect(10, 0, 4, 256);
-  arCtx.fillRect(114, 0, 4, 256);
-  arCtx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-  arCtx.lineWidth = 7;
-  for (let y = 0; y < 256; y += 64) {
+  arCtx.clearRect(0, 0, 256, 512);
+  arCtx.fillStyle = 'rgba(14, 165, 233, 0.24)';
+  arCtx.fillRect(18, 0, 9, 512);
+  arCtx.fillRect(229, 0, 9, 512);
+  arCtx.fillStyle = 'rgba(224, 242, 254, 0.35)';
+  for (let y = 16; y < 512; y += 64) {
+    arCtx.fillRect(34, y, 6, 24);
+    arCtx.fillRect(216, y, 6, 24);
+  }
+  arCtx.strokeStyle = 'rgba(56, 189, 248, 0.68)';
+  arCtx.lineWidth = 12;
+  for (let y = 0; y < 512; y += 128) {
     arCtx.beginPath();
-    arCtx.moveTo(26, y + 48);
-    arCtx.lineTo(64, y + 16);
-    arCtx.lineTo(102, y + 48);
+    arCtx.moveTo(54, y + 96);
+    arCtx.lineTo(128, y + 32);
+    arCtx.lineTo(202, y + 96);
     arCtx.stroke();
   }
   const approachRunwayTexture = register(new THREE.CanvasTexture(arCanvas), true, 1, 3);
@@ -668,17 +729,18 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   contactShadow.wrapS = THREE.ClampToEdgeWrapping;
   contactShadow.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 12. Speed Particle Soft Glow
+  // 12. Speed Particle Soft Glow (128x128 crisp spark core)
   const pCanvas = document.createElement('canvas');
-  pCanvas.width = 64;
-  pCanvas.height = 64;
+  pCanvas.width = 128;
+  pCanvas.height = 128;
   const pCtx = pCanvas.getContext('2d')!;
-  const pGrad = pCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  const pGrad = pCtx.createRadialGradient(64, 64, 3, 64, 64, 60);
   pGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-  pGrad.addColorStop(0.35, 'rgba(56, 189, 248, 0.8)');
+  pGrad.addColorStop(0.22, 'rgba(224, 242, 254, 0.92)');
+  pGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.45)');
   pGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
   pCtx.fillStyle = pGrad;
-  pCtx.fillRect(0, 0, 64, 64);
+  pCtx.fillRect(0, 0, 128, 128);
   const particleGlow = register(new THREE.CanvasTexture(pCanvas), true);
   particleGlow.wrapS = THREE.ClampToEdgeWrapping;
   particleGlow.wrapT = THREE.ClampToEdgeWrapping;

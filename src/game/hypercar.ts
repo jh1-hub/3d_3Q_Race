@@ -742,6 +742,10 @@ export function createHypercarMesh(
     })
   );
 
+  const vfxTimeUniform = { value: 0 };
+  const isHeroVfx = !isGhost && detailTier === 'hero';
+  const isUltraVfx = !isGhost && (detailTier === 'hero' || detailTier === 'ultra');
+
   const flameMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: accentColor,
@@ -4198,33 +4202,100 @@ export function createHypercarMesh(
   root.add(shadowPlane);
 
   // Aegis Shield Holographic Energy Dome (hidden unless shield sub-item is active)
-  const shieldGeo = trackGeo(new THREE.IcosahedronGeometry(2.9, 1));
+  const shieldGeo = trackGeo(new THREE.IcosahedronGeometry(2.9, isHeroVfx ? 2 : 1));
   shieldGeo.scale(0.76, 0.46, 1.08);
   const shieldMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.48,
-      depthWrite: false,
-    })
+    isHeroVfx
+      ? new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: vfxTimeUniform,
+            uColor: { value: new THREE.Color(0x22d3ee) },
+          },
+          vertexShader: /* glsl */ `
+            varying vec3 vNormalView;
+            varying vec3 vViewPos;
+            varying vec3 vLocalPos;
+            void main() {
+              vLocalPos = position;
+              vNormalView = normalize(normalMatrix * normal);
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vViewPos = -mv.xyz;
+              gl_Position = projectionMatrix * mv;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform float uTime;
+            uniform vec3 uColor;
+            varying vec3 vNormalView;
+            varying vec3 vViewPos;
+            varying vec3 vLocalPos;
+            float hexDist(vec2 p) {
+              p = abs(p);
+              return max(dot(p, normalize(vec2(1.0, 1.7320508))), p.x);
+            }
+            void main() {
+              vec3 V = normalize(vViewPos + vec3(0.0, 0.0, 0.0001));
+              float fresnel = pow(1.0 - abs(dot(normalize(vNormalView), V)), 2.1);
+              vec2 uvHex = vec2(vLocalPos.x * 2.4 + vLocalPos.z * 1.4, vLocalPos.y * 3.8 + vLocalPos.z * 1.6);
+              vec2 r = vec2(1.0, 1.7320508);
+              vec2 h = r * 0.5;
+              vec2 a = mod(uvHex, r) - h;
+              vec2 b = mod(uvHex - h, r) - h;
+              vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+              float edge = smoothstep(0.42, 0.49, hexDist(gv));
+              float scan = 0.5 + 0.5 * sin(vLocalPos.z * 3.2 - uTime * 7.5);
+              float intensity = fresnel * 1.2 + edge * (0.28 + 0.32 * scan);
+              vec3 col = mix(uColor, vec3(0.85, 0.98, 1.0), clamp(fresnel * 0.7 + edge * 0.35, 0.0, 1.0));
+              gl_FragColor = vec4(col, clamp(intensity * 0.82, 0.08, 0.92));
+            }
+          `,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      : new THREE.MeshBasicMaterial({
+          color: 0x22d3ee,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.48,
+          depthWrite: false,
+        })
   );
   const shieldDome = new THREE.Mesh(shieldGeo, shieldMat);
   shieldDome.position.set(0, 0.18, 0);
   const shieldRimGeo = trackGeo(new THREE.TorusGeometry(2.25, 0.06, 8, 32));
   shieldRimGeo.rotateX(Math.PI / 2);
   shieldRimGeo.scale(0.95, 1.35, 1.0);
-  const shieldRim = new THREE.Mesh(
-    shieldRimGeo,
-    trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0x67e8f9,
-        transparent: true,
-        opacity: 0.85,
-      })
-    )
+  const shieldRimMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
   );
+  const shieldRim = new THREE.Mesh(shieldRimGeo, shieldRimMat);
   shieldDome.add(shieldRim);
+  if (isUltraVfx) {
+    const shieldWireGeo = trackGeo(new THREE.IcosahedronGeometry(2.94, 1));
+    shieldWireGeo.scale(0.76, 0.46, 1.08);
+    const shieldWire = new THREE.Mesh(
+      shieldWireGeo,
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xa5f3fc,
+          wireframe: true,
+          transparent: true,
+          opacity: isHeroVfx ? 0.24 : 0.35,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      )
+    );
+    shieldDome.add(shieldWire);
+  }
   shieldDome.visible = false;
   chassisGroup.add(shieldDome);
 
@@ -4240,24 +4311,70 @@ export function createHypercarMesh(
     })
   );
   const auraOuterMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
-      transparent: true,
-      opacity: 0.32,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
+    isHeroVfx
+      ? new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: vfxTimeUniform,
+            uColorA: { value: new THREE.Color(0xfde047) },
+            uColorB: { value: new THREE.Color(0xf97316) },
+          },
+          vertexShader: /* glsl */ `
+            varying vec3 vNormalView;
+            varying vec3 vViewPos;
+            varying vec3 vLocalPos;
+            void main() {
+              vLocalPos = position;
+              vNormalView = normalize(normalMatrix * normal);
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vViewPos = -mv.xyz;
+              gl_Position = projectionMatrix * mv;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform float uTime;
+            uniform vec3 uColorA;
+            uniform vec3 uColorB;
+            varying vec3 vNormalView;
+            varying vec3 vViewPos;
+            varying vec3 vLocalPos;
+            void main() {
+              vec3 V = normalize(vViewPos + vec3(0.0, 0.0, 0.0001));
+              float fresnel = pow(1.0 - abs(dot(normalize(vNormalView), V)), 1.85);
+              float wave = 0.5 + 0.5 * sin(vLocalPos.z * 4.0 - uTime * 9.0);
+              vec3 col = mix(uColorB, uColorA, wave);
+              float alpha = fresnel * (0.58 + 0.28 * wave);
+              gl_FragColor = vec4(col * 1.35, clamp(alpha, 0.0, 0.85));
+            }
+          `,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      : new THREE.MeshBasicMaterial({
+          color: 0xfbbf24,
+          transparent: true,
+          opacity: 0.32,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
   );
   const auraRingA = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.35, 0.07, 8, 32)), auraRingMat);
   auraRingA.rotation.x = Math.PI / 2;
   auraRingA.scale.set(0.86, 1.25, 1.0);
   const auraRingB = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.95, 0.055, 8, 28)), auraRingMat);
   auraRingB.rotation.z = Math.PI / 6;
-  const auraShellGeo = trackGeo(new THREE.SphereGeometry(2.4, 16, 12));
+  const auraShellGeo = trackGeo(new THREE.SphereGeometry(2.4, isHeroVfx ? 24 : 16, isHeroVfx ? 16 : 12));
   auraShellGeo.scale(0.74, 0.42, 1.15);
   const auraShell = new THREE.Mesh(auraShellGeo, auraOuterMat);
   glowAura.add(auraRingA, auraRingB, auraShell);
+  if (isHeroVfx) {
+    const auraRingC = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.1, 0.045, 8, 28)), auraRingMat);
+    auraRingC.rotation.z = -Math.PI / 5;
+    auraRingC.rotation.y = Math.PI / 4;
+    glowAura.add(auraRingC);
+  }
   glowAura.position.set(0, 0.14, 0);
   glowAura.visible = false;
   chassisGroup.add(glowAura);
@@ -4265,7 +4382,7 @@ export function createHypercarMesh(
   // Anti-Grav Aero Float Underbody Vortex Ring (hidden unless hover_glide is active)
   const hoverHaloGeo = trackGeo(new THREE.TorusGeometry(1.85, 0.11, 10, 32));
   hoverHaloGeo.rotateX(Math.PI / 2);
-  hoverHaloGeo.scale(0.88, 1.32, 1.0);
+  hoverHaloGeo.scale(0.88, 1.0, 1.32);
   const hoverHaloMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0x2dd4bf,
@@ -4277,6 +4394,55 @@ export function createHypercarMesh(
   );
   const hoverHalo = new THREE.Mesh(hoverHaloGeo, hoverHaloMat);
   hoverHalo.position.set(0, -0.34, 0);
+  let hoverInnerRing: THREE.Group | null = null;
+  if (isUltraVfx) {
+    const innerVortexMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x99f6e4,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const innerVortexGeo = trackGeo(new THREE.TorusGeometry(1.06, 0.055, 8, 24));
+    innerVortexGeo.rotateX(Math.PI / 2);
+    hoverInnerRing = new THREE.Group();
+    hoverInnerRing.add(new THREE.Mesh(innerVortexGeo, innerVortexMat));
+
+    const vaneGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.024, 0.075));
+    for (let v = 0; v < 4; v++) {
+      const angle = (v * Math.PI) / 2;
+      const vane = new THREE.Mesh(vaneGeo, innerVortexMat);
+      vane.position.set(Math.cos(angle) * 1.06, 0, Math.sin(angle) * 1.06);
+      vane.rotation.y = -angle;
+      hoverInnerRing.add(vane);
+    }
+
+    hoverInnerRing.position.set(0, -0.14, 0);
+    hoverHalo.add(hoverInnerRing);
+
+    if (isHeroVfx) {
+      const downwashGeo = trackGeo(new THREE.RingGeometry(0.45, 1.9, 32));
+      downwashGeo.rotateX(-Math.PI / 2);
+      downwashGeo.scale(0.86, 1.0, 1.28);
+      const downwashDisc = new THREE.Mesh(
+        downwashGeo,
+        trackMat(
+          new THREE.MeshBasicMaterial({
+            color: 0x14b8a6,
+            transparent: true,
+            opacity: 0.24,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          })
+        )
+      );
+      downwashDisc.position.set(0, -0.06, 0);
+      hoverHalo.add(downwashDisc);
+    }
+  }
   hoverHalo.visible = false;
   chassisGroup.add(hoverHalo);
 
@@ -4313,7 +4479,7 @@ export function createHypercarMesh(
   spinSparkRing.visible = false;
   chassisGroup.add(spinSparkRing);
 
-  // Supersonic Dash / Turbo Aura (Mach shock rings + wingtip plasma streaks, hidden unless boosting)
+  // Supersonic Dash / Turbo Aura (Mach shock rings + wingtip plasma streaks + Hero Mach Vapor Cone)
   const boostAura = new THREE.Group();
   const machRingMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -4333,15 +4499,16 @@ export function createHypercarMesh(
       depthWrite: false,
     })
   );
-  const wingStreakGeo = trackGeo(new THREE.ConeGeometry(0.14, 3.8, 8));
+  const streakLen = isHeroVfx ? 5.2 : 3.8;
+  const wingStreakGeo = trackGeo(new THREE.ConeGeometry(isHeroVfx ? 0.16 : 0.14, streakLen, 8));
   wingStreakGeo.rotateX(-Math.PI / 2);
-  wingStreakGeo.translate(0, 0, -1.9);
+  wingStreakGeo.translate(0, 0, -streakLen * 0.5);
 
-  const machRingFront = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.55, 0.055, 8, 28)), machRingMat);
+  const machRingFront = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.55, 0.055, 6, 24)), machRingMat);
   machRingFront.position.set(0, 0.12, 1.35);
-  const machRingMid = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.05, 0.07, 8, 32)), machHotMat);
+  const machRingMid = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.05, 0.07, 6, 24)), machHotMat);
   machRingMid.position.set(0, 0.14, -0.15);
-  const machRingRear = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.45, 0.085, 8, 32)), machRingMat);
+  const machRingRear = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.45, 0.085, 6, 24)), machRingMat);
   machRingRear.position.set(0, 0.14, -1.75);
 
   const streakLeft = new THREE.Mesh(wingStreakGeo, machHotMat);
@@ -4349,71 +4516,127 @@ export function createHypercarMesh(
   const streakRight = new THREE.Mesh(wingStreakGeo, machHotMat);
   streakRight.position.set(1.62, 0.04, -1.35);
 
-  const coreJetGeo = trackGeo(new THREE.ConeGeometry(0.46, 3.6, 12));
+  const coreJetGeo = trackGeo(new THREE.ConeGeometry(0.46, isHeroVfx ? 4.4 : 3.6, 12));
   coreJetGeo.rotateX(-Math.PI / 2);
-  coreJetGeo.translate(0, 0, -1.8);
+  coreJetGeo.translate(0, 0, isHeroVfx ? -2.2 : -1.8);
   const coreJet = new THREE.Mesh(coreJetGeo, machRingMat);
   coreJet.position.set(0, 0.08, -2.55);
 
   boostAura.add(machRingFront, machRingMid, machRingRear, streakLeft, streakRight, coreJet);
+
+  if (isHeroVfx) {
+    const vaporConeGeo = trackGeo(new THREE.ConeGeometry(2.05, 4.6, 20, 1, true));
+    vaporConeGeo.rotateX(Math.PI / 2);
+    const vaporConeMat = trackMat(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: vfxTimeUniform,
+          uColor: { value: new THREE.Color(0x7dd3fc) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            vUv = uv;
+            vNormalView = normalize(normalMatrix * normal);
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vViewPos = -mv.xyz;
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform vec3 uColor;
+          varying vec2 vUv;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            vec3 V = normalize(vViewPos + vec3(0.0, 0.0, 0.0001));
+            float fresnel = pow(1.0 - abs(dot(normalize(vNormalView), V)), 1.6);
+            float streak = 0.65 + 0.35 * sin(vUv.x * 32.0 + vUv.y * 10.0 - uTime * 22.0);
+            float fadeEnds = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.22, vUv.y);
+            float alpha = fresnel * fadeEnds * streak * 0.62;
+            gl_FragColor = vec4(mix(uColor, vec3(1.0), 0.35), clamp(alpha, 0.0, 0.74));
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      })
+    );
+    const vaporCone = new THREE.Mesh(vaporConeGeo, vaporConeMat);
+    vaporCone.position.set(0, 0.14, 0.2);
+    boostAura.add(vaporCone);
+  }
+
   boostAura.visible = false;
   chassisGroup.add(boostAura);
 
-  const updateBoosters =
-    animatedBoosters.length > 0 || animatedAeroFlaps.length > 0
-      ? (dt: number, elapsed: number, speedRatio: number, boosting: boolean) => {
-          const spinRate = boosting ? 24.0 : 2.3 + speedRatio * 14.5;
-          const baseAperture = boosting ? 1.16 : 1.0 + speedRatio * 0.07;
+  const shouldRunBoosterTick =
+    animatedBoosters.length > 0 || animatedAeroFlaps.length > 0 || isHeroVfx || Boolean(hoverInnerRing);
 
-          for (let i = 0; i < animatedBoosters.length; i++) {
-            const b = animatedBoosters[i];
-            b.rotor.rotation.z += dt * spinRate * b.sign;
+  const updateBoosters = shouldRunBoosterTick
+    ? (dt: number, elapsed: number, speedRatio: number, boosting: boolean) => {
+        vfxTimeUniform.value = elapsed;
 
-            // Even at 0 km/h idle, vectoring petals subtly breathe & micro-trim
-            const idleBreath = Math.sin(elapsed * 3.1 + b.phase) * (boosting ? 0.055 : 0.038);
-            const sXY = baseAperture + idleBreath;
-            b.iris.scale.set(sXY, sXY, 1);
-            b.iris.rotation.z = Math.sin(elapsed * 2.2 + b.phase) * 0.12;
+        const spinRate = boosting ? 24.0 : 2.3 + speedRatio * 14.5;
+        const baseAperture = boosting ? 1.16 : 1.0 + speedRatio * 0.07;
 
-            // Floating plasma stabilizer ring glides gently aft/fore and shimmers
-            const ringExtend = boosting ? -0.14 : -speedRatio * 0.06;
-            const ringOsc = Math.sin(elapsed * 4.4 + b.phase) * (boosting ? 0.05 : 0.036);
-            b.plasmaRing.position.z = b.baseRingZ + ringExtend + ringOsc;
-            const ringScale = (boosting ? 1.18 : 0.96 + speedRatio * 0.1) + Math.cos(elapsed * 4.4 + b.phase) * 0.05;
-            b.plasmaRing.scale.set(ringScale, ringScale, 1);
+        for (let i = 0; i < animatedBoosters.length; i++) {
+          const b = animatedBoosters[i];
+          b.rotor.rotation.z += dt * spinRate * b.sign;
 
-            if (b.secondaryRing && b.baseSecondaryRingZ !== undefined) {
-              const secOsc = Math.cos(elapsed * 5.2 + b.phase) * (boosting ? 0.06 : 0.04);
-              b.secondaryRing.position.z = b.baseSecondaryRingZ + ringExtend * 1.4 + secOsc;
-              const secScale = (boosting ? 1.12 : 0.92 + speedRatio * 0.12) + Math.sin(elapsed * 5.2 + b.phase) * 0.05;
-              b.secondaryRing.scale.set(secScale, secScale, 1);
-            }
-            if (b.shockCone && b.baseConeZ !== undefined) {
-              const coneShift = boosting ? -0.11 : -speedRatio * 0.04;
-              b.shockCone.position.z = b.baseConeZ + coneShift + Math.sin(elapsed * 3.8 + b.phase) * 0.02;
-            }
+          // Even at 0 km/h idle, vectoring petals subtly breathe & micro-trim
+          const idleBreath = Math.sin(elapsed * 3.1 + b.phase) * (boosting ? 0.055 : 0.038);
+          const sXY = baseAperture + idleBreath;
+          b.iris.scale.set(sXY, sXY, 1);
+          b.iris.rotation.z = Math.sin(elapsed * 2.2 + b.phase) * 0.12;
+
+          // Floating plasma stabilizer ring glides gently aft/fore and shimmers
+          const ringExtend = boosting ? -0.14 : -speedRatio * 0.06;
+          const ringOsc = Math.sin(elapsed * 4.4 + b.phase) * (boosting ? 0.05 : 0.036);
+          b.plasmaRing.position.z = b.baseRingZ + ringExtend + ringOsc;
+          const ringScale = (boosting ? 1.18 : 0.96 + speedRatio * 0.1) + Math.cos(elapsed * 4.4 + b.phase) * 0.05;
+          b.plasmaRing.scale.set(ringScale, ringScale, 1);
+
+          if (b.secondaryRing && b.baseSecondaryRingZ !== undefined) {
+            const secOsc = Math.cos(elapsed * 5.2 + b.phase) * (boosting ? 0.06 : 0.04);
+            b.secondaryRing.position.z = b.baseSecondaryRingZ + ringExtend * 1.4 + secOsc;
+            const secScale = (boosting ? 1.12 : 0.92 + speedRatio * 0.12) + Math.sin(elapsed * 5.2 + b.phase) * 0.05;
+            b.secondaryRing.scale.set(secScale, secScale, 1);
           }
-
-          for (let i = 0; i < animatedAeroFlaps.length; i++) {
-            const flap = animatedAeroFlaps[i];
-            const microTrim = Math.sin(elapsed * 2.1 + flap.phase) * 0.035;
-            const targetTilt = boosting ? flap.boostTilt : speedRatio * flap.cruiseTilt;
-            flap.mesh.rotation.x = flap.baseRotX + targetTilt + microTrim;
-          }
-
-          // Subtle living idle flame shimmer when parked / creeping
-          if (!boosting) {
-            const idleShimmer = 1 + Math.sin(elapsed * 9.5) * 0.11 + Math.cos(elapsed * 15.2) * 0.06;
-            const radShimmer = 1 + Math.sin(elapsed * 8.1) * 0.06;
-            for (let i = 0; i < thrusterFlames.length; i++) {
-              const f = thrusterFlames[i];
-              f.scale.x *= radShimmer;
-              f.scale.y *= radShimmer;
-              f.scale.z *= idleShimmer;
-            }
+          if (b.shockCone && b.baseConeZ !== undefined) {
+            const coneShift = boosting ? -0.11 : -speedRatio * 0.04;
+            b.shockCone.position.z = b.baseConeZ + coneShift + Math.sin(elapsed * 3.8 + b.phase) * 0.02;
           }
         }
-      : undefined;
+
+        for (let i = 0; i < animatedAeroFlaps.length; i++) {
+          const flap = animatedAeroFlaps[i];
+          const microTrim = Math.sin(elapsed * 2.1 + flap.phase) * 0.035;
+          const targetTilt = boosting ? flap.boostTilt : speedRatio * flap.cruiseTilt;
+          flap.mesh.rotation.x = flap.baseRotX + targetTilt + microTrim;
+        }
+
+        if (hoverInnerRing && hoverHalo.visible) {
+          hoverInnerRing.rotation.y -= dt * 4.2;
+        }
+
+        // Subtle living idle flame shimmer when parked / creeping
+        if (!boosting) {
+          const idleShimmer = 1 + Math.sin(elapsed * 9.5) * 0.11 + Math.cos(elapsed * 15.2) * 0.06;
+          const radShimmer = 1 + Math.sin(elapsed * 8.1) * 0.06;
+          for (let i = 0; i < thrusterFlames.length; i++) {
+            const f = thrusterFlames[i];
+            f.scale.x *= radShimmer;
+            f.scale.y *= radShimmer;
+            f.scale.z *= idleShimmer;
+          }
+        }
+      }
+    : undefined;
 
   return {
     root,
