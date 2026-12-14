@@ -3,6 +3,7 @@ import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/Buff
 import { ChassisStyle, PlayerModelDetail } from './types';
 import { buildPhantomHero } from './phantomHero';
 import { buildValkyrieHero } from './valkyrieHero';
+import { buildTempestHero } from './tempestHero';
 
 export interface MachineSurfaceTextures {
   hullPanelBump: THREE.Texture;
@@ -38,7 +39,7 @@ type BucketKey =
   | 'headlight'
   | 'tailLight';
 
-const heroBucketCache = new Map<'phantom' | 'valkyrie', Partial<Record<BucketKey, THREE.BufferGeometry>>>();
+const heroBucketCache = new Map<'phantom' | 'valkyrie' | 'tempest', Partial<Record<BucketKey, THREE.BufferGeometry>>>();
 
 interface SweptWingParams {
   side: -1 | 1;
@@ -533,8 +534,8 @@ export function createHypercarMesh(
   const isPlayerChassis =
     chassisStyle === 'phantom' || chassisStyle === 'valkyrie' || chassisStyle === 'tempest';
   const isHeroModel = !isGhost && detailTier === 'hero' && isPlayerChassis;
-  const heroCacheKey: 'phantom' | 'valkyrie' | null =
-    isHeroModel && (chassisStyle === 'phantom' || chassisStyle === 'valkyrie') ? chassisStyle : null;
+  const heroCacheKey: 'phantom' | 'valkyrie' | 'tempest' | null =
+    isHeroModel ? (chassisStyle as 'phantom' | 'valkyrie' | 'tempest') : null;
   const cachedHeroBuckets = heroCacheKey ? heroBucketCache.get(heroCacheKey) : undefined;
   const usingCachedBuckets = Boolean(cachedHeroBuckets);
   const isNextGenUltra =
@@ -1116,7 +1117,53 @@ export function createHypercarMesh(
   };
 
   if (chassisStyle === 'tempest') {
-    if (isNextGenUltra) {
+    if (isHeroModel) {
+      // =======================================================================
+      // TEMPEST-R HERO (PROPOSED TOP TIER): obsidian needle fuselage, twin copper lances,
+      // compound gull-delta wings with cascade foil, dorsal shark fin + active flaps & afterburners.
+      // =======================================================================
+      if (!usingCachedBuckets) {
+        buildTempestHero({
+          add: (bucket, geo, uvMode = 'box') => {
+            addPart(bucket, geo, 0, 0, 0, 0, 0, 0, 1, 1, 1, uvMode);
+            geo.dispose();
+          },
+        });
+        addUltraCockpitInterior(0.32, 0.05, 0.94, true);
+      }
+
+      // Active Animated Rear Aero Spoiler Airfoil Flaps flanking dorsal fin
+      [-1, 1].forEach((side, idx) => {
+        const aeroFlapGeo = trackGeo(
+          createCrankedWingGeometry(side as -1 | 1, [
+            { x: -0.26, y: 0, zFront: 0.12, zBack: -0.12, thick: 0.036 },
+            { x: 0.28, y: 0.01, zFront: 0.08, zBack: -0.14, thick: 0.028 },
+          ])
+        );
+        applyBoxUVs(aeroFlapGeo, defaultUvScale.carbon);
+        const flap = new THREE.Mesh(aeroFlapGeo, carbonMat);
+        flap.position.set(side * 0.46, 0.4, -2.42);
+        flap.rotation.set(0.24, 0, side * 0.06);
+        chassisGroup.add(flap);
+        animatedAeroFlaps.push({
+          mesh: flap,
+          baseRotX: 0.24,
+          cruiseTilt: -0.06,
+          boostTilt: -0.26,
+          phase: idx * 0.7,
+        });
+      });
+
+      // Twin mega-afterburners (animated rotors, irises and plasma rings)
+      const flameGeo = trackGeo(new THREE.ConeGeometry(0.25, 1.62, 16));
+      flameGeo.rotateX(-Math.PI / 2);
+      flameGeo.translate(0, 0, -0.81);
+      const coreFlameGeo = trackGeo(new THREE.ConeGeometry(0.22, 1.54, 12));
+      coreFlameGeo.rotateX(-Math.PI / 2);
+      coreFlameGeo.translate(0, 0, -0.77);
+
+      [-0.46, 0.46].forEach((tx) => addAfterburner(tx, 0.06, -2.6, 0.31, 0.5, 0.25, 1.62, flameGeo, coreFlameGeo));
+    } else if (isNextGenUltra) {
       // =======================================================================
       // TEMPEST-R (NEXT-GEN ULTRA): Sculpted Obsidian Needle + Twin Copper Lances + Compound Cranked Delta
       // =======================================================================

@@ -22,7 +22,7 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Smooth vertical plate described by (z, y) control points; thickness runs along X, centred on x = 0. */
-function plate(points: [number, number][], depth: number, bevel = 0.01): THREE.BufferGeometry {
+export function plate(points: [number, number][], depth: number, bevel = 0.01): THREE.BufferGeometry {
   const shape = new THREE.Shape();
   shape.moveTo(points[0][0], points[0][1]);
   shape.splineThru(points.slice(1).map(([x, y]) => new THREE.Vector2(x, y)));
